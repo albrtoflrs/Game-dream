@@ -151,7 +151,7 @@ fn spawn_camera(mut commands: Commands, quality: Res<Quality>) {
         }
         Quality::Low => {
             // En Android (resolución interna reducida) el MSAA 4x es caro: FXAA basta.
-            if cfg!(target_os = "android") || std::env::var("GD_ESCALA").is_ok() {
+            if crate::escala::reduced() {
                 camera.insert((Msaa::Off, bevy::anti_alias::fxaa::Fxaa::default()));
             } else {
                 camera.insert(Msaa::Sample4);
