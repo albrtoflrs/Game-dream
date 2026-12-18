@@ -23,6 +23,10 @@ Cada decisión tomada queda aquí con su fecha. Si algo cambia, se tacha y se a�
 | 2026-12-18 | Plataforma | **Móvil, en el navegador** (WebAssembly + WebGL2), además de ordenador | El usuario no tiene PC. Android e iPhone. Más adelante, posible app nativa |
 | 2026-12-18 | Interfaz | **Minimalista y cinematográfica**: título condensado y fino, menú vertical a la izquierda, acento cálido, iconos de línea fina | Según la referencia de menú que envió el usuario |
 | 2026-12-18 | Armas (provisional) | ~~Atizador~~ → **palo de golf**, revólver del padre y poderes con el reloj | Pendiente del diseño del combate |
+| 2026-12-18 | Estilo de combate | **Pesado y táctico** (survival horror): pocas balas, recarga bala a bala, golpes con peso | Por defecto, se puede cambiar. Ver `07-prototipo.md` |
+| 2026-12-18 | Vida | **La Lucidez es la vida**; a cero, Adrián se desploma y despierta en el último punto de control | |
+| 2026-12-18 | Primer poder | **Detener el tiempo** con el reloj (gasta Lucidez) | Adrián nunca suelta el reloj: las armas van en la mano izquierda |
+| 2026-12-18 | Cámara | Sensibilidad más baja y **recolocación automática** detrás de Adrián al caminar | Petición del usuario |
 
 ## Preguntas abiertas que surgen del combate completo
 

@@ -50,6 +50,25 @@ pub enum Beat {
     KitchenTable,
     Fridge,
     Stairs,
+    // Combate
+    ClubFound,
+    RevolverFound,
+    AmmoFound,
+    FirstSwing,
+    FirstShot,
+    FirstHit,
+    EnemyDown,
+    NoAmmo,
+    Misfire,
+    PowerUsed,
+    PowerNotReady,
+    PowerNoLucidity,
+    Hurt,
+    GardenLocked,
+    GardenOpened,
+    GardenGuests,
+    GuestsWait,
+    GardenClear,
 }
 
 #[derive(Message, Debug, Clone, Copy)]
@@ -96,6 +115,11 @@ impl Narrative {
 
     fn hint(&mut self, text: &'static str) {
         self.hint = Some((text, 7.0));
+    }
+
+    /// Pista con dos versiones: teclado y pantalla táctil.
+    fn hint2(&mut self, touch: bool, keys: &'static str, tactil: &'static str) {
+        self.hint(if touch { tactil } else { keys });
     }
 
     /// Devuelve true solo la primera vez que se llama con ese momento.
@@ -146,7 +170,12 @@ fn watch_lucidity(lucidity: Res<Lucidity>, mut story: MessageWriter<StoryEvent>)
     }
 }
 
-fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>) {
+fn handle_beats(
+    mut events: MessageReader<StoryEvent>,
+    mut n: ResMut<Narrative>,
+    touch: Res<crate::touch::TouchState>,
+) {
+    let t = touch.active || cfg!(target_arch = "wasm32");
     for StoryEvent(beat) in events.read().copied() {
         match beat {
             Beat::Start => {
@@ -168,7 +197,11 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
                     n.title = Some(("CAPÍTULO 1", "La casa que respira", 6.0));
                     n.say(2.5, line("C1_ADRIAN_0001", "ADRIÁN", "Cuatro respiraciones. Cuatro pasos. Ya estoy dentro.", 4.5));
                     n.say(0.5, line("C1_ADRIAN_0002", "ADRIÁN", "Elías, ¿me oyes? Voy a buscar la salida. Tú solo respira.", 4.5));
-                    n.hint("WASD: moverse · Ratón: mirar · Mayús: correr · H: controles");
+                    n.hint2(
+                        t,
+                        "WASD: moverse · Ratón: mirar · Mayús: correr · H: controles",
+                        "Izquierda: moverte · Derecha: mirar · Lleva el joystick al borde para correr",
+                    );
                 }
             }
             Beat::Books => {
@@ -229,7 +262,7 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
             Beat::Loop2 => {
                 if n.first(beat) {
                     n.say(0.4, line("C1_VOZ_0001", "VOZ (SUSURRO)", "Mira el reloj. Mira de verdad.", 3.5));
-                    n.hint("Mantén clic derecho para usar la Lente de percepción.");
+                    n.hint2(t, "Mantén Q para usar la Lente de percepción.", "Mantén el ojo para usar la Lente de percepción.");
                 }
             }
             Beat::Loop3 => {
@@ -251,7 +284,7 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
             Beat::TrueDoorRevealed => {
                 if n.first(beat) {
                     n.say(0.0, line("C1_ADRIAN_0030", "ADRIÁN", "Esa puerta… estaba ahí. Siempre estuvo ahí.", 4.0));
-                    n.hint("Pulsa E para abrir la puerta.");
+                    n.hint2(t, "Pulsa E para abrir la puerta.", "Toca Usar para abrir la puerta.");
                 }
             }
             Beat::EnterRoom => {
@@ -281,12 +314,20 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
             }
             Beat::RitualBroken => {
                 if n.first(beat) {
-                    n.hint("El ritual se rompe si lo interrumpes: mantén R, sin moverte, hasta el cuarto toque.");
+                    n.hint2(
+                        t,
+                        "El ritual se rompe si lo interrumpes: mantén F, sin moverte, hasta el cuarto toque.",
+                        "El ritual se rompe si lo interrumpes: mantén el reloj, sin moverte, hasta el cuarto toque.",
+                    );
                 }
             }
             Beat::LowLucidity => {
                 if n.cooled(beat, 60.0) {
-                    n.hint("Lucidez baja: busca una luz cálida o haz el ritual (mantén R).");
+                    n.hint2(
+                        t,
+                        "Lucidez baja: busca una luz cálida o haz el ritual (mantén F).",
+                        "Lucidez baja: busca una luz cálida o haz el ritual (mantén el reloj).",
+                    );
                 }
             }
             Beat::TenantSeen => {
@@ -341,6 +382,114 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
             Beat::Stairs => {
                 if n.cooled(beat, 5.0) {
                     n.say(0.0, line("C1_ADRIAN_0105", "ADRIÁN", "Sube hasta el techo. Y ahí termina. Como si a alguien se le hubiera olvidado el resto.", 4.8));
+                }
+            }
+            Beat::ClubFound => {
+                n.say(0.0, line("C1_ADRIAN_0110", "ADRIÁN", "El hierro siete de su padre. Pulido. Nunca ha tocado una pelota.", 4.2));
+                n.hint2(
+                    t,
+                    "Clic izquierdo: golpear (otra vez durante el golpe: revés) · Tab o 1-3: cambiar de arma",
+                    "Botón grande: golpear (otra vez durante el golpe: revés) · Arriba: cambiar de arma",
+                );
+            }
+            Beat::RevolverFound => {
+                n.say(0.0, line("C1_ADRIAN_0111", "ADRIÁN", "En el sitio del padre, alineado con el plato como un cubierto más. Un revólver.", 4.8));
+                n.say(0.3, line("C1_ADRIAN_0112", "ADRIÁN", "Seis balas. Nunca hubo seis balas en esta casa.", 3.5));
+                n.hint2(
+                    t,
+                    "Clic derecho: apuntar · Clic izquierdo: disparar · R: recargar, bala a bala",
+                    "Botón grande: disparar (apunta solo al más cercano) · Recarga sola al vaciar el tambor",
+                );
+            }
+            Beat::AmmoFound => {
+                n.hint("Seis balas más.");
+            }
+            Beat::FirstSwing => {
+                if n.first(beat) {
+                    n.hint("Golpea otra vez mientras dura el golpe para encadenar un revés.");
+                }
+            }
+            Beat::FirstShot => {
+                if n.first(beat) {
+                    n.hint2(t, "Cada bala cuenta. R para recargar.", "Cada bala cuenta.");
+                }
+            }
+            Beat::FirstHit => {
+                if n.first(beat) {
+                    n.say(0.2, line("C1_ADRIAN_0113", "ADRIÁN", "Porcelana. Por dentro están huecos.", 3.0));
+                }
+            }
+            Beat::EnemyDown => {
+                if n.first(beat) {
+                    n.say(0.3, line("C1_ADRIAN_0114", "ADRIÁN", "Se ha roto. Como se rompen los adornos: sin un ruido de más.", 4.0));
+                }
+            }
+            Beat::NoAmmo => {
+                if n.cooled(beat, 4.0) {
+                    n.say(0.0, line("C1_ADRIAN_0115", "ADRIÁN", "Vacío.", 1.6));
+                }
+            }
+            Beat::Misfire => {
+                if n.cooled(beat, 6.0) {
+                    n.say(0.0, line("C1_ADRIAN_0116", "ADRIÁN", "Clic. Juraría que estaba cargado.", 2.8));
+                }
+                if n.first(beat) {
+                    n.hint("Con poca Lucidez, el revólver miente.");
+                }
+            }
+            Beat::PowerUsed => {
+                if n.first(beat) {
+                    n.say(0.0, line("C1_ADRIAN_0117", "ADRIÁN", "Quietos. Todos. Hasta que yo cuente cuatro.", 3.2));
+                    n.hint("Lo que está detenido recibe más daño. El reloj tarda en volver a responder.");
+                }
+            }
+            Beat::PowerNotReady => {
+                if n.cooled(beat, 3.0) {
+                    n.hint("El reloj aún no responde.");
+                }
+            }
+            Beat::PowerNoLucidity => {
+                if n.cooled(beat, 3.0) {
+                    n.hint("No te queda Lucidez para detener el tiempo.");
+                }
+            }
+            Beat::Hurt => {
+                if n.first(beat) {
+                    n.hint("Cada golpe que recibes gasta Lucidez. A cero, te desplomas.");
+                }
+                if n.cooled(beat, 25.0) {
+                    n.say(0.2, line("C1_VOZ_0004", "VOZ (SUSURRO)", "No se toca. No se toca nada.", 2.8));
+                }
+            }
+            Beat::GardenLocked => {
+                if n.cooled(beat, 4.0) {
+                    n.say(0.0, line("C1_ADRIAN_0118", "ADRIÁN", "Cerrada con llave. La cerradura es nueva; el cristal, no.", 3.8));
+                }
+            }
+            Beat::GardenOpened => {
+                if n.first(beat) {
+                    n.say(0.0, line("C1_ADRIAN_0119", "ADRIÁN", "La llave del salón. Claro. Siempre hay una puerta que da al jardín.", 4.0));
+                }
+            }
+            Beat::GardenGuests => {
+                if n.first(beat) {
+                    n.say(0.3, line("C1_SFX_CABEZAS", "", "[Cinco cabezas se giran a la vez]", 2.4));
+                    n.say(0.2, line("C1_ADRIAN_0120", "ADRIÁN", "Invitados. Para una fiesta que nunca se celebró.", 3.8));
+                    n.hint2(
+                        t,
+                        "Clic derecho: apuntar · X: detener el tiempo",
+                        "Botón del reloj tachado: detener el tiempo",
+                    );
+                }
+            }
+            Beat::GuestsWait => {
+                if n.cooled(beat, 40.0) {
+                    n.say(0.0, line("C1_ADRIAN_0121", "ADRIÁN", "No entran. Nadie les ha invitado a pasar.", 3.2));
+                }
+            }
+            Beat::GardenClear => {
+                if n.first(beat) {
+                    n.say(0.8, line("C1_ADRIAN_0122", "ADRIÁN", "Silencio. Hasta el agua ha dejado de moverse.", 3.6));
                 }
             }
             Beat::Collapse => {}

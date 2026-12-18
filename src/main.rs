@@ -10,6 +10,7 @@
 //! - `corridor`:    el pasillo que se repite (bucle infinito) y sus anomalías.
 //! - `lucidity`:    la Lucidez, la Lente y los refugios de luz cálida.
 //! - `residents`:   los Residentes, que solo se mueven cuando no los miras.
+//! - `combat`:      palo de golf, revólver y el poder del reloj (detener el tiempo).
 //! - `interaction`: puertas y objetos con los que interactuar.
 //! - `story`:       subtítulos, textos y momentos de guion.
 //! - `hud`:         interfaz mínima.
@@ -21,6 +22,7 @@ mod camera;
 mod capture;
 mod carga;
 mod characters;
+mod combat;
 mod corridor;
 mod hud;
 mod icons;
@@ -116,7 +118,7 @@ fn main() {
             props::PropsPlugin,
             prologue::ProloguePlugin,
         ))
-        .add_plugins(carga::LoadingPlugin);
+        .add_plugins((carga::LoadingPlugin, combat::CombatPlugin));
 
     if let Some(config) = capture {
         app.insert_resource(config).add_plugins(capture::CapturePlugin);

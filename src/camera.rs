@@ -37,6 +37,8 @@ pub struct CameraRig {
     pivot: Option<Vec3>,
     /// Distancia fija de la cámara (planos de captura); `None` = la normal.
     pub zoom: Option<f32>,
+    /// Sacudida (golpes, disparos); se calma sola.
+    pub shake: f32,
 }
 
 impl Default for CameraRig {
@@ -49,6 +51,7 @@ impl Default for CameraRig {
             distance: 2.6,
             pivot: None,
             zoom: None,
+            shake: 0.0,
         }
     }
 }
@@ -152,12 +155,42 @@ fn spawn_camera(mut commands: Commands, quality: Res<Quality>) {
     }
 }
 
-fn rotate_rig(mut rig: ResMut<CameraRig>, input: Res<PlayerInput>) {
+/// Altura de cámara cómoda al caminar (un poco por encima del hombro, mirando al frente).
+const COMFORT_PITCH: f32 = -0.14;
+
+fn rotate_rig(
+    time: Res<Time>,
+    mut rig: ResMut<CameraRig>,
+    input: Res<PlayerInput>,
+    lucidity: Res<Lucidity>,
+    arsenal: Res<crate::combat::Arsenal>,
+    players: Query<&Motor, With<Player>>,
+    mut untouched: Local<f32>,
+) {
+    let dt = time.delta_secs().min(0.1);
     rig.yaw += input.look.x;
     const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.25;
     rig.pitch = (rig.pitch + input.look.y).clamp(-PITCH_LIMIT, 1.0);
     if input.swap_shoulder {
         rig.shoulder = -rig.shoulder;
+    }
+
+    // Al caminar sin tocar la cámara, se coloca sola detrás de Adrián, a una
+    // altura cómoda. Si la mueves tú, espera un momento antes de volver.
+    *untouched = if input.look.length() > 1e-4 { 0.0 } else { *untouched + dt };
+    let Ok(motor) = players.single() else { return };
+    let velocity = Vec2::new(motor.velocity.x, motor.velocity.z);
+    let speed = velocity.length();
+    let busy = arsenal.aiming || arsenal.swing.is_some() || lucidity.focusing || motor.ritual_time > 0.0;
+    if *untouched > 0.8 && speed > 0.6 && !busy {
+        let target = f32::atan2(-velocity.x, -velocity.y);
+        let diff = (target - rig.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        // Andando hacia la cámara no gira (daría vueltas sin parar).
+        if diff.abs() < 2.2 {
+            let strength = (speed / 2.1).min(1.0) * (1.0 - diff.abs() / 2.2).max(0.25);
+            rig.yaw += diff * (1.0 - (-1.8 * dt).exp()) * strength;
+        }
+        rig.pitch += (COMFORT_PITCH - rig.pitch) * (1.0 - (-1.4 * dt).exp());
     }
 }
 
@@ -168,6 +201,7 @@ fn follow_player(
     capture: Option<Res<crate::capture::CaptureConfig>>,
     mut rig: ResMut<CameraRig>,
     lucidity: Res<Lucidity>,
+    arsenal: Res<crate::combat::Arsenal>,
     players: Query<(Entity, &Transform, &Motor), With<Player>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<MainCamera>, Without<Player>)>,
     spatial: SpatialQuery,
@@ -207,8 +241,11 @@ fn follow_player(
     rig.shoulder_smooth = rig.shoulder_smooth.lerp(shoulder, 1.0 - (-8.0 * dt).exp());
 
     // La Lente acerca la cámara; correr la aleja un poco.
+    let aim = arsenal.aim_blend;
     let wanted_distance = if let Some(z) = rig.zoom {
         z
+    } else if aim > 0.01 {
+        2.55 + (1.35 - 2.55) * aim
     } else if lucidity.focusing {
         1.45
     } else if motor.running {
@@ -217,7 +254,7 @@ fn follow_player(
         2.55
     };
     let rot = rig.rotation();
-    let offset = rot * Vec3::new(0.42 * rig.shoulder_smooth, 0.12, wanted_distance);
+    let offset = rot * Vec3::new((0.42 + 0.14 * aim) * rig.shoulder_smooth, 0.12, wanted_distance);
     let dir = Dir3::new(offset).unwrap_or(Dir3::Z);
     let max_len = offset.length();
 
@@ -237,10 +274,19 @@ fn follow_player(
 
     cam_tf.translation = pivot + dir * rig.distance;
     cam_tf.rotation = rot;
+    // Sacudida: temblor breve que se apaga deprisa.
+    rig.shake = (rig.shake - dt * 2.5).clamp(0.0, 1.0);
+    if rig.shake > 0.0 {
+        let t = time.elapsed_secs() * 60.0;
+        let s = rig.shake * rig.shake * 0.035;
+        cam_tf.rotation *= Quat::from_euler(EulerRot::XYZ, (t * 1.3).sin() * s, (t * 0.9).cos() * s, (t * 1.7).sin() * s * 0.5);
+    }
 
     // Campo de visión: más estrecho con la Lente, más abierto al correr.
     if let Projection::Perspective(p) = projection.as_mut() {
-        let fov: f32 = if lucidity.focusing {
+        let fov: f32 = if aim > 0.5 {
+            50.0
+        } else if lucidity.focusing {
             48.0
         } else if motor.running {
             68.0

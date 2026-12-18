@@ -19,6 +19,7 @@ use crate::{
     level::{PLAYER_SPAWN, ROOM_SPAWN},
     lucidity::Lucidity,
     player::{HALF_HEIGHT, Motor, Player},
+    combat::{Arsenal, Weapon},
 };
 
 #[derive(Resource, Clone)]
@@ -56,6 +57,12 @@ struct Shot {
     face_camera: bool,
     /// Distancia fija de la cámara.
     zoom: Option<f32>,
+    /// Arma empuñada.
+    weapon: Option<Weapon>,
+    /// Golpe congelado en este instante (0 a 1); con el revólver, apuntando.
+    swing: Option<f32>,
+    /// Giro extra de Adrián (radianes), para verle de perfil.
+    turn: f32,
 }
 
 fn shots() -> Vec<Shot> {
@@ -77,6 +84,9 @@ fn all_shots() -> Vec<Shot> {
         true_door_open: false,
         face_camera: false,
         zoom: None,
+        weapon: None,
+        swing: None,
+        turn: 0.0,
     };
     vec![
         Shot {
@@ -186,6 +196,51 @@ fn all_shots() -> Vec<Shot> {
             ..base
         },
         Shot {
+            name: "12-palo",
+            feet: Vec3::new(0.0, 0.0, 5.0),
+            look_at: Vec3::new(0.0, 1.2, 8.0),
+            face_camera: true,
+            weapon: Some(Weapon::Club),
+            ..base
+        },
+        Shot {
+            name: "18-palo-perfil",
+            feet: Vec3::new(0.0, 0.0, 5.0),
+            look_at: Vec3::new(0.0, 1.3, 2.0),
+            weapon: Some(Weapon::Club),
+            turn: std::f32::consts::FRAC_PI_2,
+            zoom: Some(2.2),
+            ..base
+        },
+        Shot {
+            name: "13-palo-golpe",
+            feet: Vec3::new(1.2, 0.0, -11.0),
+            look_at: Vec3::new(0.2, 1.2, -13.0),
+            loops: 2,
+            true_door_open: true,
+            weapon: Some(Weapon::Club),
+            swing: Some(0.45),
+            ..base
+        },
+        Shot {
+            name: "14-revolver",
+            feet: Vec3::new(0.0, 0.0, 5.0),
+            look_at: Vec3::new(0.0, 1.2, 8.0),
+            face_camera: true,
+            weapon: Some(Weapon::Revolver),
+            ..base
+        },
+        Shot {
+            name: "15-jardin-apuntar",
+            feet: Vec3::new(6.0, -0.15, -19.8),
+            look_at: Vec3::new(4.5, 1.2, -34.5),
+            loops: 2,
+            true_door_open: true,
+            weapon: Some(Weapon::Revolver),
+            swing: Some(0.0),
+            ..base
+        },
+        Shot {
             name: "07-piscina",
             feet: Vec3::new(4.5, 0.0, -15.5),
             look_at: Vec3::new(4.0, -0.5, -26.0),
@@ -216,6 +271,7 @@ fn drive(
     mut lucidity: ResMut<Lucidity>,
     mut doors: Query<&mut Door>,
     mut exit: MessageWriter<AppExit>,
+    mut arsenal: ResMut<Arsenal>,
 ) {
     let shots = shots();
     let (index, frame) = *step;
@@ -237,6 +293,7 @@ fn drive(
             if shot.face_camera {
                 tf.rotation *= Quat::from_rotation_y(std::f32::consts::PI);
             }
+            tf.rotation *= Quat::from_rotation_y(shot.turn);
             motor.velocity = Vec3::ZERO;
             let eye = shot.feet + Vec3::Y * 1.66;
             rig.look_at(eye, shot.look_at);
@@ -247,6 +304,12 @@ fn drive(
         loop_state.escaped = shot.true_door_open;
         lucidity.value = shot.lucidity;
         lucidity.force_focus = shot.focus;
+        *arsenal = Arsenal::default();
+        if let Some(weapon) = shot.weapon {
+            arsenal.give(weapon);
+            arsenal.draw = 1.0;
+            arsenal.forced_swing = shot.swing;
+        }
         for mut door in &mut doors {
             match door.kind {
                 DoorKind::Entrance => {

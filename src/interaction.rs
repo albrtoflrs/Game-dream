@@ -39,6 +39,28 @@ pub enum InteractKind {
     Note(crate::story::Beat),
     /// El metrónomo de la consulta: detenerlo lleva a la mente de Elías.
     Metronome,
+    /// Un arma: se recoge y se empuña.
+    Weapon(crate::combat::Weapon),
+    /// Una caja de balas.
+    Ammo(u32),
+    /// La cristalera corredera del salón al jardín (se abre con la llave).
+    GardenDoor,
+}
+
+/// Lo que lleva Adrián en los bolsillos.
+#[derive(Resource, Default, Debug)]
+pub struct Inventory {
+    /// La llave con la etiqueta «SALÓN».
+    pub key: bool,
+}
+
+/// Hoja de cristal que se desliza al abrirse.
+#[derive(Component)]
+pub struct SlidingDoor {
+    pub closed: Vec3,
+    pub slide: Vec3,
+    pub open: f32,
+    pub target: f32,
 }
 
 /// Objeto que desaparece al cogerlo.
@@ -104,13 +126,14 @@ pub struct InteractionPlugin;
 
 impl Plugin for InteractionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Focused>().add_systems(
+        app.init_resource::<Focused>().init_resource::<Inventory>().add_systems(
             Update,
             (
                 (find_focus, interact, seal_entrance, reveal_true_door, enter_room, enter_side_rooms)
                     .chain()
                     .run_if(gameplay_active),
                 animate_doors,
+                animate_sliding_doors,
             )
                 .after(crate::player::PlayerSystems::Move),
         );
@@ -175,6 +198,9 @@ fn interact(
     mut story: MessageWriter<StoryEvent>,
     mut commands: Commands,
     prologue: Option<ResMut<crate::prologue::Prologue>>,
+    mut inventory: ResMut<Inventory>,
+    mut arsenal: ResMut<crate::combat::Arsenal>,
+    mut sliding: Query<&mut SlidingDoor>,
 ) {
     if !input.interact {
         return;
@@ -213,8 +239,33 @@ fn interact(
             }
         }
         InteractKind::Key => {
+            inventory.key = true;
             story.write(StoryEvent(Beat::KeyFound));
             commands.entity(entity).despawn();
+        }
+        InteractKind::Weapon(weapon) => {
+            arsenal.give(weapon);
+            story.write(StoryEvent(match weapon {
+                crate::combat::Weapon::Revolver => Beat::RevolverFound,
+                _ => Beat::ClubFound,
+            }));
+            commands.entity(entity).despawn();
+        }
+        InteractKind::Ammo(rounds) => {
+            arsenal.reserve += rounds;
+            story.write(StoryEvent(Beat::AmmoFound));
+            commands.entity(entity).despawn();
+        }
+        InteractKind::GardenDoor => {
+            let Ok(mut door) = sliding.get_mut(entity) else { return };
+            if !inventory.key {
+                story.write(StoryEvent(Beat::GardenLocked));
+            } else if door.target < 0.5 {
+                door.target = 1.0;
+                story.write(StoryEvent(Beat::GardenOpened));
+            } else {
+                door.target = 0.0;
+            }
         }
         InteractKind::RealDoor => {
             let Ok(panel) = panels.get(entity) else { return };
@@ -347,6 +398,28 @@ fn animate_doors(
             } else {
                 commands.entity(kid).remove::<ColliderDisabled>();
             }
+        }
+    }
+}
+
+fn animate_sliding_doors(
+    time: Res<Time>,
+    mut doors: Query<(Entity, &mut SlidingDoor, &mut Transform, &mut Interactable)>,
+    mut commands: Commands,
+) {
+    for (entity, mut door, mut tf, mut interactable) in &mut doors {
+        if (door.open - door.target).abs() < 1e-4 {
+            continue;
+        }
+        let step = 1.1 * time.delta_secs();
+        door.open += (door.target - door.open).clamp(-step, step);
+        let k = door.open * door.open * (3.0 - 2.0 * door.open);
+        tf.translation = door.closed + door.slide * k;
+        interactable.prompt = if door.target > 0.5 { "Cerrar" } else { "Abrir" };
+        if door.open > 0.6 {
+            commands.entity(entity).insert(ColliderDisabled);
+        } else {
+            commands.entity(entity).remove::<ColliderDisabled>();
         }
     }
 }

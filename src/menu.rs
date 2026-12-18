@@ -249,9 +249,9 @@ fn items_for(
 }
 
 fn sensitivity_name(mouse: f32) -> &'static str {
-    if mouse < 0.0017 {
+    if mouse < 0.0014 {
         "Baja"
-    } else if mouse > 0.0028 {
+    } else if mouse > 0.0021 {
         "Alta"
     } else {
         "Media"
@@ -264,14 +264,15 @@ fn texts_for(state: GameState, screen: Screen, touch: bool) -> (&'static str, &'
         (_, Screen::Controls) if touch || cfg!(target_arch = "wasm32") => (
             "CONTROLES",
             "Mitad izquierda: moverte · Mitad derecha: mirar.\n\
-             Ojo: Lente de percepción (mantener) · Reloj: ritual (mantener, quieto).\n\
-             Flechas: saltar y agacharte · Usar aparece cuando hay algo cerca.\n\
-             Con teclado: WASD, ratón, clic derecho (Lente), R (ritual), E (usar).",
+             Botón grande: golpear o disparar · Arriba: cambiar de arma.\n\
+             Ojo: Lente (mantener) · Reloj: ritual (mantener, quieto) · Reloj tachado: detener el tiempo.\n\
+             Flechas: saltar y agacharte · Usar aparece cuando hay algo cerca.",
         ),
         (_, Screen::Controls) => (
             "CONTROLES",
             "WASD: moverte · Ratón: mirar · Mayús: correr · Ctrl: agacharte · Espacio: saltar.\n\
-             Clic derecho (mantener): Lente de percepción · R (mantener): ritual del reloj.\n\
+             Clic izquierdo: golpear o disparar · Clic derecho: apuntar · R: recargar · Tab o 1-3: arma.\n\
+             X: detener el tiempo · Q (mantener): Lente · F (mantener): ritual del reloj.\n\
              E: usar · V: cambiar de hombro · Esc: pausa · H: ayuda en pantalla.",
         ),
         (GameState::Paused, _) => ("PAUSA", "La casa espera."),
@@ -499,9 +500,9 @@ fn navigate(
         }
         Action::Sensitivity => {
             let (mouse, pad) = match sensitivity_name(look.mouse) {
-                "Baja" => (0.0022, 2.6),
-                "Media" => (0.0032, 3.4),
-                _ => (0.0014, 1.9),
+                "Baja" => (0.0017, 2.1),
+                "Media" => (0.0025, 2.9),
+                _ => (0.0012, 1.6),
             };
             look.mouse = mouse;
             look.gamepad = pad;

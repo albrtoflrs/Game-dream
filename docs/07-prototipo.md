@@ -18,6 +18,9 @@ no sirve archivos `.glb`); ver `src/carga.rs`.
 
 **Controles táctiles:**
 - **Mitad izquierda:** joystick (aparece donde pones el dedo). Llévalo al borde para correr.
+- **Botón grande:** golpear o disparar · **Arriba a la derecha:** cambiar de arma ·
+  **Reloj tachado:** detener el tiempo.
+- La cámara se coloca sola detrás de Adrián cuando caminas sin tocarla.
 - **Mitad derecha:** arrastra para mirar.
 - **Ojo:** Lente de percepción (mantener) · **Reloj:** ritual (mantener, quieto).
 - **Flecha arriba / abajo:** saltar / agacharse · **Usar:** aparece solo cuando hay algo cerca.
@@ -55,11 +58,30 @@ Para regenerar la versión web: `herramientas/compilar_web.sh` (genera `web/dist
 2. Entras en el **pasillo**. La puerta se cierra de golpe a tu espalda.
 3. El pasillo **no termina**: se repite. Cada vuelta cambia algo (se apagan luces, se tuercen los
    cuadros, aparece una puerta que no estaba).
-4. A partir de la 2.ª vuelta, usa la **Lente** (clic derecho) mirando las puertas: una de ellas es real.
+4. A partir de la 2.ª vuelta, usa la **Lente** (Q, o el ojo en el móvil) mirando las puertas: una de ellas es real.
 5. El **salón**: los Residentes solo se mueven cuando no los miras. La lámpara cálida es tu refugio.
    Desde el salón se llega al **dormitorio de Elías** (oeste) y a la **cocina** (este); junto a la
    cristalera está la escalera que no lleva a ninguna parte.
 6. Enciende la **tele**.
+7. **Combate:** el **palo de golf** está en el recibidor, junto a la puerta; el **revólver**, en la
+   cocina, en el sitio del padre de la mesa; hay **cajas de balas** en la mesa del salón, junto a la
+   cama de Elías y en el jardín. Con la **llave** del recibidor se abre la **cristalera del salón**:
+   en el jardín esperan los cinco **Invitados**.
+
+## Combate
+
+- **La vida es la Lucidez.** Cada golpe que recibes la gasta; a cero te desplomas y despiertas en el
+  último punto de control (los enemigos que sigan en pie vuelven a su sitio).
+- **Palo de golf:** golpes con peso; pulsa otra vez durante el golpe para encadenar un revés.
+- **Revólver:** seis balas en el tambor, se recarga **bala a bala**. Apuntar (clic derecho) da
+  precisión; sin apuntar las balas se abren. En el móvil apunta solo al enemigo más cercano a la
+  mira. Con poca Lucidez, **miente**: a veces el percutor cae en vacío.
+- **Detener el tiempo** (el reloj): congela 5 s todo lo que hay a 10 m; lo congelado recibe un 50 %
+  más de daño. Cuesta Lucidez y el reloj tarda 14 s en volver a responder.
+- **Estatuas** (salón): solo se mueven si no las miras y golpean por la espalda.
+- **Invitados** (jardín): se acercan despacio si los miras y deprisa si no; levantan los brazos antes
+  de golpear (aléjate o golpéales para interrumpirlos). No entran en la casa.
+- Los enemigos son de **porcelana**: se astillan con cada golpe y se rompen al final.
 
 ## Controles
 
@@ -70,9 +92,14 @@ Para regenerar la versión web: `herramientas/compilar_web.sh` (genera `web/dist
 | Correr | Mayús | Pulsar stick izquierdo |
 | Agacharse | Ctrl o C | B / Círculo |
 | Saltar | Espacio | A / Cruz |
-| Lente de percepción (mantener) | Clic derecho | Gatillo izquierdo |
-| Ritual del reloj (mantener, quieto) | R | Y / Triángulo |
-| Interactuar | E o clic izquierdo | X / Cuadrado |
+| Golpear / disparar | Clic izquierdo | Gatillo derecho |
+| Apuntar (mantener) | Clic derecho | Gatillo izquierdo |
+| Recargar | R | X / Cuadrado |
+| Cambiar de arma | Tab, rueda o 1-3 | Cruceta izquierda/derecha |
+| Detener el tiempo | X | Botón superior derecho |
+| Lente de percepción (mantener) | Q | Botón superior izquierdo |
+| Ritual del reloj (mantener, quieto) | F | Y / Triángulo |
+| Interactuar | E | X / Cuadrado |
 | Cambiar de hombro | V | Pulsar stick derecho |
 | Ayuda de controles | H o F1 | |
 | Pausa · Salir | Esc · F10 | |

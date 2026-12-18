@@ -13,6 +13,8 @@ use std::{
 use bevy::prelude::*;
 
 use crate::{
+    camera::CameraRig,
+    combat::{Arsenal, LeftHand, Weapon},
     lucidity::Lucidity,
     player::{HALF_HEIGHT, Motor, Player, WatchLight},
 };
@@ -48,6 +50,15 @@ pub enum Animator {
     Tenant,
     /// Sentado y dormido (Elías en el sillón de hipnosis), respirando despacio.
     Seated,
+    /// Invitado del jardín: anda rígido, levanta los brazos para golpear y se tambalea.
+    /// Los valores los actualiza `residents.rs` cada fotograma.
+    Hunter {
+        seed: u32,
+        phase: f32,
+        moving: f32,
+        lunge: f32,
+        stagger: f32,
+    },
 }
 
 /// Raíz de un personaje dentro de su entidad (el modelo cuelga de aquí).
@@ -199,8 +210,9 @@ fn bind_rigs(
             let local = names.get(e).map(|(_, t)| t.rotation).unwrap_or_default();
             bones.insert(b, Bone { entity: e, local, model, dir });
         }
-        // La luz del reloj pasa a la mano derecha de Adrián.
+        // La luz del reloj pasa a la mano derecha de Adrián; las armas, a la izquierda.
         if rig.animator == Animator::Player {
+            commands.entity(found["hand.L"]).insert(LeftHand);
             if let (Ok(light), true) = (watch.single(), players.iter().any(|c| c.contains(&rig_entity))) {
                 commands.entity(found["hand.R"]).add_child(light);
                 commands.entity(light).insert(Transform::from_xyz(0.0, 0.08, 0.06));
@@ -250,7 +262,17 @@ fn arms_down(p: &mut Pose, bones: &HashMap<&'static str, Bone>, spread: f32) {
     p.add("upperarm.R", aim(bones, "upperarm.R", Vec3::new(-spread, -1.0, -0.02)));
 }
 
-fn pose_player(bones: &HashMap<&'static str, Bone>, motor: &Motor, lucidity: &Lucidity, phase: f32, t: f32, idle: f32) -> Pose {
+#[allow(clippy::too_many_arguments)]
+fn pose_player(
+    bones: &HashMap<&'static str, Bone>,
+    motor: &Motor,
+    lucidity: &Lucidity,
+    arsenal: &Arsenal,
+    pitch: f32,
+    phase: f32,
+    t: f32,
+    idle: f32,
+) -> Pose {
     let mut p = Pose::default();
     let speed = Vec2::new(motor.velocity.x, motor.velocity.z).length();
     let walk = (speed / 2.1).min(1.0);
@@ -323,6 +345,10 @@ fn pose_player(bones: &HashMap<&'static str, Bone>, motor: &Motor, lucidity: &Lu
         left_fore = rot_x(-1.2);
         p.add("head", rot_x(0.35));
     }
+    // Armas, en la mano izquierda.
+    if motor.ritual_time <= 0.0 {
+        weapon_arms(&mut p, bones, arsenal, pitch, down_l, down_r, &mut left_arm, &mut left_fore, &mut right_arm, &mut right_fore);
+    }
     p.add("upperarm.L", left_arm);
     p.add("lowerarm.L", left_fore);
     p.add("upperarm.R", right_arm);
@@ -334,6 +360,160 @@ fn pose_player(bones: &HashMap<&'static str, Bone>, motor: &Motor, lucidity: &Lu
     p.add("neck", rot_x(-0.04 * run - 0.15 * c));
     // Sube y baja con cada paso; al agacharse, baja la cadera.
     p.lift = -0.025 * (walk + run) * (phase * 2.0).cos().abs() * (1.0 - air) - 0.42 * c;
+    p
+}
+
+/// Interpola entre posturas clave del brazo: (instante, dirección del brazo, flexión del antebrazo).
+fn keyframes(bones: &HashMap<&'static str, Bone>, bone: &str, keys: &[(f32, Vec3, f32)], k: f32) -> (Quat, f32) {
+    let mut i = 0;
+    while i + 2 < keys.len() && k > keys[i + 1].0 {
+        i += 1;
+    }
+    let (t0, d0, f0) = keys[i];
+    let (t1, d1, f1) = keys[i + 1];
+    let u = ((k - t0) / (t1 - t0).max(1e-4)).clamp(0.0, 1.0);
+    let u = u * u * (3.0 - 2.0 * u);
+    let q = aim(bones, bone, d0).slerp(aim(bones, bone, d1), u);
+    (q, f0 + (f1 - f0) * u)
+}
+
+/// Brazos con las armas: el palo al hombro o golpeando, el revólver abajo o
+/// apuntando, o un empujón con las manos.
+#[allow(clippy::too_many_arguments)]
+fn weapon_arms(
+    p: &mut Pose,
+    bones: &HashMap<&'static str, Bone>,
+    arsenal: &Arsenal,
+    pitch: f32,
+    down_l: Quat,
+    down_r: Quat,
+    left_arm: &mut Quat,
+    left_fore: &mut Quat,
+    right_arm: &mut Quat,
+    right_fore: &mut Quat,
+) {
+    // Al cambiar de arma, el brazo sube desde abajo.
+    let draw = arsenal.draw;
+    let carry = |arm: &mut Quat, fore: &mut Quat, dir: Vec3, bend: f32| {
+        let q = aim(bones, "upperarm.L", dir) * down_l.inverse();
+        *arm = arm.slerp(q, draw);
+        *fore = fore.slerp(rot_x(bend), draw);
+    };
+    match arsenal.equipped {
+        Weapon::Hands => {
+            if let Some((k, _)) = arsenal.swing_progress() {
+                // Empujón con las dos manos.
+                let keys = [
+                    (0.0, Vec3::new(0.15, -1.0, 0.05), -0.2),
+                    (0.3, Vec3::new(0.35, -0.55, -0.35), -1.7),
+                    (0.42, Vec3::new(0.12, 0.05, 1.0), -0.05),
+                    (0.7, Vec3::new(0.12, 0.0, 1.0), -0.1),
+                    (1.0, Vec3::new(0.12, -1.0, 0.05), -0.15),
+                ];
+                let (ql, fl) = keyframes(bones, "upperarm.L", &keys, k);
+                let mirrored: Vec<(f32, Vec3, f32)> = keys.iter().map(|(t, d, f)| (*t, Vec3::new(-d.x, d.y, d.z), *f)).collect();
+                let (qr, fr) = keyframes(bones, "upperarm.R", &mirrored, k);
+                *left_arm = ql * down_l.inverse();
+                *left_fore = rot_x(fl);
+                *right_arm = qr * down_r.inverse();
+                *right_fore = rot_x(fr);
+                p.add("spine02", rot_x(0.15 * (k * std::f32::consts::PI).sin()));
+            }
+        }
+        Weapon::Club => {
+            if let Some((k, side)) = arsenal.swing_progress() {
+                // Golpe de izquierda a derecha (o de revés), con giro de tronco.
+                let rest = (Vec3::new(0.35, -0.7, 0.45), -1.2);
+                let keys: [(f32, Vec3, f32); 5] = if side > 0.0 {
+                    [
+                        (0.0, rest.0, rest.1),
+                        (0.3, Vec3::new(0.8, 0.55, -0.2), -1.4),
+                        (0.42, Vec3::new(-0.15, -0.1, 1.0), -0.15),
+                        (0.7, Vec3::new(-0.85, -0.35, 0.3), -0.5),
+                        (1.0, rest.0, rest.1),
+                    ]
+                } else {
+                    [
+                        (0.0, Vec3::new(-0.85, -0.35, 0.3), -0.5),
+                        (0.3, Vec3::new(-0.75, 0.45, 0.35), -1.6),
+                        (0.42, Vec3::new(0.4, -0.05, 1.0), -0.15),
+                        (0.7, Vec3::new(0.95, -0.25, 0.1), -0.4),
+                        (1.0, rest.0, rest.1),
+                    ]
+                };
+                let (q, f) = keyframes(bones, "upperarm.L", &keys, k);
+                *left_arm = q * down_l.inverse();
+                *left_fore = rot_x(f);
+                // El tronco acompaña: carga hacia un lado y descarga hacia el otro.
+                let twist_keys = [(0.0, 0.0), (0.3, 0.55), (0.42, -0.25), (0.7, -0.55), (1.0, 0.0)];
+                let mut twist = 0.0;
+                for w in twist_keys.windows(2) {
+                    if k >= w[0].0 && k <= w[1].0 {
+                        let u = (k - w[0].0) / (w[1].0 - w[0].0);
+                        twist = w[0].1 + (w[1].1 - w[0].1) * u * u * (3.0 - 2.0 * u);
+                    }
+                }
+                p.add("spine01", Quat::from_rotation_y(twist * side));
+                p.add("spine05", Quat::from_rotation_y(-0.3 * twist * side));
+            } else {
+                // En reposo: el palo al hombro.
+                carry(left_arm, left_fore, Vec3::new(0.35, -0.7, 0.45), -1.2);
+            }
+        }
+        Weapon::Revolver => {
+            let aim_k = arsenal.aim_blend;
+            if arsenal.reloading {
+                // El revólver junto al pecho, abierto, metiendo balas.
+                carry(left_arm, left_fore, Vec3::new(-0.1, -0.7, 0.6), -1.5);
+                *right_arm = aim(bones, "upperarm.R", Vec3::new(0.15, -0.75, 0.55)) * down_r.inverse();
+                *right_fore = rot_x(-1.45);
+            } else {
+                // Brazo hacia donde mira la cámara, con el retroceso del disparo.
+                let dir = Vec3::new(-0.1, pitch.sin() + 0.04, pitch.cos()).normalize();
+                let aimed = aim(bones, "upperarm.L", dir) * down_l.inverse();
+                let low = aim(bones, "upperarm.L", Vec3::new(0.15, -0.95, 0.25)) * down_l.inverse();
+                let raise = (aim_k).max(arsenal.recoil.min(1.0) * 0.9);
+                let q = low.slerp(aimed, raise);
+                *left_arm = left_arm.slerp(q, draw) ;
+                *left_arm = rot_x(-0.3 * arsenal.recoil) * *left_arm;
+                *left_fore = rot_x(-0.35 * (1.0 - raise) - 0.25 * arsenal.recoil);
+                p.add("spine01", Quat::from_rotation_y(-0.3 * raise));
+            }
+        }
+    }
+}
+
+fn pose_hunter(
+    bones: &HashMap<&'static str, Bone>,
+    seed: u32,
+    phase: f32,
+    moving: f32,
+    lunge: f32,
+    stagger: f32,
+) -> Pose {
+    let mut p = pose_frozen(bones, seed);
+    // Andar rígido, de figura de escaparate: las rodillas apenas se doblan.
+    for (thigh, shin, ph) in [("upperleg.L", "lowerleg.L", phase), ("upperleg.R", "lowerleg.R", phase + PI)] {
+        p.add(thigh, rot_x(-0.32 * moving * ph.sin()));
+        p.add(shin, rot_x(0.35 * moving * ph.cos().max(0.0)));
+    }
+    p.lift = -0.015 * moving * (phase * 2.0).cos().abs();
+    // Antes de golpear: los dos brazos al frente, rectos, hacia la cara de Adrián.
+    if lunge > 0.0 {
+        let k = lunge.powf(0.6);
+        for (upper, lower, x) in [("upperarm.L", "lowerarm.L", 0.16), ("upperarm.R", "lowerarm.R", -0.16)] {
+            let reach = aim(bones, upper, Vec3::new(x, 0.3, 1.0));
+            let cur = p.rot.get(upper).copied().unwrap_or(Quat::IDENTITY);
+            p.rot.insert(upper, cur.slerp(reach, k));
+            let fore = p.rot.get(lower).copied().unwrap_or(Quat::IDENTITY);
+            p.rot.insert(lower, fore.slerp(Quat::IDENTITY, k));
+        }
+        p.add("spine02", rot_x(0.2 * k));
+        p.add("head", rot_x(0.25 * k));
+    }
+    // Tambaleo hacia atrás tras un golpe.
+    p.add("spine02", rot_x(-0.4 * stagger));
+    p.add("head", rot_x(-0.35 * stagger) * Quat::from_rotation_z(0.3 * stagger));
     p
 }
 
@@ -397,6 +577,8 @@ fn pose_tenant(bones: &HashMap<&'static str, Bone>, t: f32) -> Pose {
 fn animate_rigs(
     time: Res<Time>,
     lucidity: Res<Lucidity>,
+    arsenal: Res<Arsenal>,
+    camera: Res<CameraRig>,
     players: Query<&Motor, With<Player>>,
     mut rigs: Query<(&mut Rig, &mut Transform)>,
     mut bone_tf: Query<&mut Transform, Without<Rig>>,
@@ -412,7 +594,7 @@ fn animate_rigs(
                 // La fase avanza con la distancia recorrida (zancada de ~1,5 m).
                 rig.phase = (rig.phase + speed * dt * TAU / 1.5).rem_euclid(TAU);
                 rig.idle = if speed < 0.15 && motor.grounded { rig.idle + dt } else { 0.0 };
-                let pose = pose_player(&bones, motor, &lucidity, rig.phase, t, rig.idle);
+                let pose = pose_player(&bones, motor, &lucidity, &arsenal, camera.pitch, rig.phase, t, rig.idle);
                 rig.lift += (pose.lift - rig.lift) * (1.0 - (-12.0 * dt).exp());
                 root_tf.translation.y = -HALF_HEIGHT + rig.lift;
                 pose
@@ -420,6 +602,17 @@ fn animate_rigs(
             // La semilla del Residente cambia cada vez que se mueve sin ser visto.
             Animator::Frozen { seed } => pose_frozen(&bones, seed),
             Animator::Tenant => pose_tenant(&bones, t),
+            Animator::Hunter {
+                seed,
+                phase,
+                moving,
+                lunge,
+                stagger,
+            } => {
+                let pose = pose_hunter(&bones, seed, phase, moving, lunge, stagger);
+                root_tf.translation.y = pose.lift;
+                pose
+            }
             Animator::Seated => {
                 let pose = pose_seated(&bones, t);
                 root_tf.translation.y = pose.lift;

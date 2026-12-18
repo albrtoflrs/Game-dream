@@ -32,7 +32,8 @@ use crate::{
     interaction::{Door, DoorKind, Interactable, InteractKind},
     lucidity::{Flicker, Refuge},
     story::Beat,
-    residents::Resident,
+    combat::{Health, Model as WeaponModel, Weapon, WeaponAssets},
+    residents::{GUEST_HEALTH, Kind, Resident, STATUE_HEALTH},
 };
 
 // ---------------------------------------------------------------------------
@@ -81,6 +82,15 @@ pub const CONSULTA_MAX: Vec2 = Vec2::new(104.0, 101.0);
 pub const CONSULTA_SPAWN: Vec3 = Vec3::new(101.6, 0.0, 100.0);
 pub const ROOM_SPAWN: Vec3 = Vec3::new(TRUE_DOOR_X, 0.0, -3.0);
 
+/// El jardín (entre la cristalera del salón y el seto del fondo).
+pub const GARDEN_MIN: Vec2 = Vec2::new(-10.0, -44.0);
+pub const GARDEN_MAX: Vec2 = Vec2::new(18.0, -17.1);
+/// El vaso de la piscina.
+pub const POOL_MIN: Vec2 = Vec2::new(-1.0, -32.0);
+pub const POOL_MAX: Vec2 = Vec2::new(9.0, -21.0);
+/// Hueco de la cristalera corredera (x).
+const GARDEN_DOOR_X: (f32, f32) = (6.2, 7.8);
+
 // ---------------------------------------------------------------------------
 
 pub struct LevelPlugin;
@@ -110,6 +120,7 @@ pub struct Palette {
     pub water: Handle<StandardMaterial>,
     pub pool_tile: Handle<StandardMaterial>,
     pub lawn: Handle<StandardMaterial>,
+    pub hedge: Handle<StandardMaterial>,
 }
 
 impl Palette {
@@ -130,6 +141,7 @@ impl Palette {
         let trim = mat(Color::srgb(0.90, 0.89, 0.86), 0.6);
         let ceramic = mat(Color::srgb(0.93, 0.93, 0.92), 0.25);
         let lawn = mat(Color::srgb(0.05, 0.08, 0.04), 1.0);
+        let hedge = mat(Color::srgb(0.025, 0.05, 0.03), 0.95);
         let pool_tile = mat(Color::srgb(0.88, 0.9, 0.9), 0.3);
 
         let chrome = materials.add(StandardMaterial {
@@ -193,6 +205,7 @@ impl Palette {
             water,
             pool_tile,
             lawn,
+            hedge,
         }
     }
 }
@@ -202,9 +215,26 @@ struct Builder<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     meshes: &'a mut Assets<Mesh>,
     assets: &'a AssetServer,
+    weapons: &'a WeaponAssets,
 }
 
 impl Builder<'_, '_, '_> {
+    /// Arma o caja de balas que se recoge.
+    fn pickup(&mut self, model: WeaponModel, kind: InteractKind, prompt: &'static str, transform: Transform, size: Vec3) -> Entity {
+        let e = crate::combat::spawn_model(self.commands, self.weapons, model, transform);
+        let collider = self
+            .commands
+            .spawn((Transform::from_translation(Vec3::Y * size.y * 0.5), Collider::cuboid(size.x, size.y, size.z)))
+            .id();
+        self.commands.entity(e).add_child(collider);
+        self.commands.entity(e).insert((
+            RigidBody::Static,
+            Interactable { kind, prompt },
+            crate::interaction::Pickup,
+        ));
+        e
+    }
+
     /// Solo colisión (para muebles cuyo aspecto lo da un modelo 3D).
     fn collider(&mut self, min: Vec3, max: Vec3) -> Entity {
         let size = max - min;
@@ -274,12 +304,14 @@ fn build_level(
     mut images: ResMut<Assets<Image>>,
     quality: Res<Quality>,
     assets: Res<AssetServer>,
+    weapons: Res<WeaponAssets>,
 ) {
     let p = Palette::new(&mut materials, &mut images);
     let mut b = Builder {
         commands: &mut commands,
         meshes: &mut meshes,
         assets: &assets,
+        weapons: &weapons,
     };
     let shadows = *quality == Quality::High;
 
@@ -364,6 +396,14 @@ fn build_hall(b: &mut Builder, p: &Palette, shadows: bool) {
         crate::interaction::Pickup,
     ));
 
+    // El palo de golf del padre, apoyado en la pared junto a la puerta, en vertical perfecto.
+    b.pickup(
+        WeaponModel::Club,
+        InteractKind::Weapon(Weapon::Club),
+        "Coger el palo de golf",
+        Transform::from_xyz(max.x - 0.12, 1.07, 8.4).with_rotation(Quat::from_rotation_x(PI) * Quat::from_rotation_z(0.06)),
+        Vec3::new(0.25, 0.25, 0.25),
+    );
     // Retrato familiar grande en la pared este.
     portrait(b, p, Vec3::new(max.x - 0.03, 1.65, 5.2), -FRAC_PI_2, 1.4);
 
@@ -502,9 +542,35 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
         &p.wall,
     );
 
-    // Cristalera norte con montantes de acero negro.
-    let glass = b.solid(Vec3::new(min.x, 0.0, min.y - 0.04), Vec3::new(max.x, h, min.y), &p.glass);
-    b.commands.entity(glass).insert(NotShadowCaster);
+    // Cristalera norte con montantes de acero negro y una hoja corredera al jardín.
+    let (gx0, gx1) = GARDEN_DOOR_X;
+    for (x0, x1) in [(min.x, gx0), (gx1, max.x)] {
+        let glass = b.solid(Vec3::new(x0, 0.0, min.y - 0.04), Vec3::new(x1, h, min.y), &p.glass);
+        b.commands.entity(glass).insert(NotShadowCaster);
+    }
+    b.solid(Vec3::new(gx0, 2.3, min.y - 0.04), Vec3::new(gx1, h, min.y), &p.glass);
+    let closed = Vec3::new((gx0 + gx1) * 0.5, 1.15, min.y - 0.1);
+    let slider = b.solid(Vec3::new(gx0, 0.0, min.y - 0.12), Vec3::new(gx1, 2.3, min.y - 0.08), &p.glass);
+    b.commands.entity(slider).insert((
+        NotShadowCaster,
+        Interactable {
+            kind: InteractKind::GardenDoor,
+            prompt: "Abrir",
+        },
+        crate::interaction::SlidingDoor {
+            closed,
+            slide: Vec3::new(gx1 - gx0 - 0.1, 0.0, 0.0),
+            open: 0.0,
+            target: 0.0,
+        },
+    ));
+    // Marco de la hoja y tirador.
+    for x in [gx0, gx1] {
+        b.prop(Vec3::new(x, 1.15, min.y - 0.1), Vec3::new(0.05, 2.3, 0.06), &p.black_steel);
+    }
+    b.prop(Vec3::new((gx0 + gx1) * 0.5, 2.3, min.y - 0.06), Vec3::new(gx1 - gx0, 0.05, 0.1), &p.black_steel);
+    // Terraza: un escalón intermedio entre el salón y el césped.
+    b.solid(Vec3::new(min.x, -0.15, min.y - 1.6), Vec3::new(max.x, -0.075, min.y - 0.04), &p.pool_tile);
     let mut x = min.x;
     while x <= max.x + 0.01 {
         b.prop(Vec3::new(x, h * 0.5, min.y + 0.03), Vec3::new(0.08, h, 0.1), &p.black_steel);
@@ -528,6 +594,14 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
         b.collider(Vec3::new(sofa_x - 1.15, 0.0, z - 0.46), Vec3::new(sofa_x + 1.15, 0.75, z + 0.46));
     }
     b.model("mesa_centro_cristal", Vec3::new(sofa_x, 0.0, -9.0), 0.0, 1.0);
+    // Una caja de balas sobre la mesa de cristal, en el centro exacto.
+    b.pickup(
+        WeaponModel::Ammo,
+        InteractKind::Ammo(6),
+        "Coger las balas",
+        Transform::from_xyz(sofa_x, 0.46, -9.0).with_rotation(Quat::from_rotation_y(0.0)),
+        Vec3::new(0.2, 0.12, 0.15),
+    );
     b.collider(Vec3::new(sofa_x - 0.65, 0.0, -9.35), Vec3::new(sofa_x + 0.65, 0.45, -8.65));
 
     // Lámpara de pie cálida: el refugio del salón.
@@ -602,7 +676,7 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
     .enumerate()
     {
         let assets = b.assets;
-        resident(b, assets, pos, yaw, 11 + k as u32 * 7);
+        resident(b, assets, pos, yaw, 11 + k as u32 * 7, Kind::Statue);
     }
 
     // Luz de luna fría entrando por la cristalera.
@@ -693,6 +767,35 @@ fn build_exterior(b: &mut Builder, p: &Palette) {
     for i in 0..4 {
         let x = -0.5 + i as f32 * 3.0;
         b.model("tumbona_piscina", Vec3::new(x, -0.05, -19.2), PI, 1.0);
+    }
+    // No se puede caminar sobre el agua (colisión invisible sobre la piscina).
+    b.collider(Vec3::new(pmin.x - 0.6, -0.15, pmin.y - 0.6), Vec3::new(pmax.x + 0.6, 1.2, pmax.y + 0.6));
+
+    // Seto recortado al milímetro que cierra el jardín.
+    let (gmin, gmax) = (GARDEN_MIN, GARDEN_MAX);
+    let hedge_h = 1.35;
+    b.solid(Vec3::new(gmin.x - 0.8, -0.15, gmin.y - 0.8), Vec3::new(gmin.x, hedge_h, gmax.y + 0.1), &p.hedge);
+    b.solid(Vec3::new(gmax.x, -0.15, gmin.y - 0.8), Vec3::new(gmax.x + 0.8, hedge_h, gmax.y + 0.1), &p.hedge);
+    b.solid(Vec3::new(gmin.x, -0.15, gmin.y - 0.8), Vec3::new(gmax.x, hedge_h, gmin.y), &p.hedge);
+    // Entre el seto y la casa (fuera del salón), la fachada cierra el paso.
+    b.collider(Vec3::new(gmin.x, -0.15, ROOM_MIN.y - 0.05), Vec3::new(ROOM_MIN.x, 3.0, ROOM_MIN.y + 0.3));
+    b.collider(Vec3::new(ROOM_MAX.x, -0.15, ROOM_MIN.y - 0.05), Vec3::new(gmax.x, 3.0, ROOM_MIN.y + 0.3));
+
+    // Una caja de balas sobre el bordillo, al pie de la última tumbona.
+    b.pickup(
+        WeaponModel::Ammo,
+        InteractKind::Ammo(6),
+        "Coger las balas",
+        Transform::from_xyz(11.3, -0.15, -19.6),
+        Vec3::new(0.2, 0.12, 0.15),
+    );
+
+    // Los invitados: cinco figuras en fila al otro lado de la piscina, mirando a la casa,
+    // a la misma distancia unas de otras.
+    for i in 0..5 {
+        let pos = Vec3::new(-0.5 + i as f32 * 2.5, -0.15, -34.5);
+        let assets = b.assets;
+        resident(b, assets, pos, 0.0, 40 + i * 3, Kind::Guest);
     }
 }
 
@@ -915,6 +1018,14 @@ fn build_bedroom(
     // La cama con el walkie-talkie en la almohada (el cabecero contra la pared sur).
     let bed = Vec3::new(min.x + 1.4, 0.0, max.y - 1.1);
     b.model("cama_nino", bed, 0.0, 1.0);
+    // Una caja de balas junto a la cama del niño, en el suelo.
+    b.pickup(
+        WeaponModel::Ammo,
+        InteractKind::Ammo(6),
+        "Coger las balas",
+        Transform::from_translation(bed + Vec3::new(0.85, 0.0, 0.55)).with_rotation(Quat::from_rotation_y(0.0)),
+        Vec3::new(0.2, 0.12, 0.15),
+    );
     b.collider(bed + Vec3::new(-0.52, 0.0, -1.04), bed + Vec3::new(0.52, 0.6, 1.04));
 
     // Estantería con los juguetes ordenados por tamaño y por color.
@@ -1021,6 +1132,15 @@ fn build_kitchen(
         kind: InteractKind::Note(Beat::KitchenTable),
         prompt: "Mirar",
     });
+    // En el sitio del padre, alineado con el plato como un cubierto más: el revólver.
+    b.pickup(
+        WeaponModel::Revolver,
+        InteractKind::Weapon(Weapon::Revolver),
+        "Coger el revólver",
+        Transform::from_translation(island + Vec3::new(-1.2, 1.065, 0.18))
+            .with_rotation(Quat::from_rotation_x(-FRAC_PI_2) * Quat::from_rotation_y(FRAC_PI_2)),
+        Vec3::new(0.25, 0.08, 0.25),
+    );
 
     // Muebles bajos y altos, blancos y sin tiradores, en la pared este.
     b.solid(Vec3::new(max.x - 0.62, 0.0, min.y + 0.6), Vec3::new(max.x, 0.9, max.y - 1.4), &glossy);
@@ -1429,13 +1549,28 @@ fn lamp_with_shade(
 }
 
 /// Un Residente: maniquí liso, sin rasgos, en una postura congelada.
-fn resident(b: &mut Builder, assets: &AssetServer, pos: Vec3, yaw: f32, seed: u32) {
+fn resident(b: &mut Builder, assets: &AssetServer, pos: Vec3, yaw: f32, seed: u32, kind: Kind) {
+    let home = Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw));
+    let (health, animator) = match kind {
+        Kind::Statue => (STATUE_HEALTH, crate::characters::Animator::Frozen { seed }),
+        Kind::Guest => (
+            GUEST_HEALTH,
+            crate::characters::Animator::Hunter {
+                seed,
+                phase: 0.0,
+                moving: 0.0,
+                lunge: 0.0,
+                stagger: 0.0,
+            },
+        ),
+    };
     let root = b
         .commands
         .spawn((
-            Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw)),
+            home,
             Visibility::default(),
-            Resident::default(),
+            Resident::new(kind, home),
+            Health::new(health),
             RigidBody::Static,
             Collider::compound(vec![(
                 Vec3::Y * 0.92,
@@ -1451,7 +1586,7 @@ fn resident(b: &mut Builder, assets: &AssetServer, pos: Vec3, yaw: f32, seed: u3
         assets,
         root,
         crate::characters::Model::Resident,
-        crate::characters::Animator::Frozen { seed },
+        animator,
         0.0,
     );
     b.commands.entity(model).insert(Transform::default());
