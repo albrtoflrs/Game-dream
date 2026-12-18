@@ -684,7 +684,7 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
         DirectionalLight {
             color: Color::srgb(0.62, 0.72, 1.0),
             illuminance: 160.0,
-            shadow_maps_enabled: true,
+            shadow_maps_enabled: shadows,
             ..default()
         },
         Transform::from_xyz(0.0, 10.0, 0.0).looking_to(Vec3::new(0.35, -0.55, 1.0), Vec3::Y),

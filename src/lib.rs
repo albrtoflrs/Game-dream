@@ -11,6 +11,7 @@
 //! - `lucidity`:    la Lucidez, la Lente y los refugios de luz cálida.
 //! - `residents`:   los Residentes, que solo se mueven cuando no los miras.
 //! - `combat`:      palo de golf, revólver y el poder del reloj (detener el tiempo).
+//! - `escala`:      rendimiento en teléfonos (resolución interna reducida, FPS, registro de cierres).
 //! - `interaction`: puertas y objetos con los que interactuar.
 //! - `story`:       subtítulos, textos y momentos de guion.
 //! - `hud`:         interfaz mínima.
@@ -23,6 +24,7 @@ mod capture;
 mod carga;
 mod characters;
 mod combat;
+mod escala;
 mod corridor;
 mod hud;
 mod icons;
@@ -120,7 +122,7 @@ pub fn run() {
             props::PropsPlugin,
             prologue::ProloguePlugin,
         ))
-        .add_plugins((carga::LoadingPlugin, combat::CombatPlugin));
+        .add_plugins((carga::LoadingPlugin, combat::CombatPlugin, escala::ScalePlugin));
 
     if let Some(config) = capture {
         app.insert_resource(config).add_plugins(capture::CapturePlugin);
@@ -182,7 +184,10 @@ fn pause_on_escape(
     if keys.just_pressed(KeyCode::F10) {
         exit.write(AppExit::Success);
     }
-    let pause_pressed = keys.just_pressed(KeyCode::Escape) || touch.pressed(touch::TouchButton::Pause);
+    // En Android, el gesto o botón "atrás" también pausa (en vez de salir).
+    let pause_pressed = keys.just_pressed(KeyCode::Escape)
+        || keys.just_pressed(KeyCode::BrowserBack)
+        || touch.pressed(touch::TouchButton::Pause);
     if *state.get() == GameState::Playing && pause_pressed {
         grab_cursor(&mut cursor, false);
         next.set(GameState::Paused);
