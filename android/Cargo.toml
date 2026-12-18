@@ -1,0 +1,15 @@
+# Biblioteca nativa de la versión Android (libcasa.so). Solo arranca el juego,
+# que vive en el crate principal; el APK lo monta el proyecto Gradle de `app/`.
+[package]
+name = "casa-android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "casa"
+crate-type = ["cdylib"]
+
+[dependencies]
+game_dream = { path = ".." }
+bevy = { version = "0.20.1", default-features = false, features = ["android-native-activity"] }

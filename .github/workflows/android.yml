@@ -1,0 +1,83 @@
+# Compila la versión Android (APK) y la publica en la release «android-prueba».
+# Desde el móvil: GitHub → Releases → android-prueba → La-casa-que-respira.apk
+name: Android (APK)
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+    paths-ignore: ["docs/**", "**.md", "generadas/**", "subidas/**", "web/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust para Android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Caché de compilación
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: Instalar cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Compilar el juego (libcasa.so)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a -P 28 -o android/app/src/main/jniLibs \
+            build --profile android -p casa-android
+          ls -la android/app/src/main/jniLibs/arm64-v8a
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Montar el APK
+        run: |
+          gradle -p android assembleRelease --no-daemon
+          cp android/app/build/outputs/apk/release/app-release.apk La-casa-que-respira.apk
+          ls -la La-casa-que-respira.apk
+
+      - name: Guardar el APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: La-casa-que-respira-apk
+          path: La-casa-que-respira.apk
+
+      - name: Publicar en la release «android-prueba»
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-prueba
+          name: "Android · versión de prueba"
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: La-casa-que-respira.apk
+          body: |
+            Versión de prueba para Android (teléfonos de 64 bits, Android 9 o superior).
+
+            **Cómo instalarla:** descarga `La-casa-que-respira.apk` desde el móvil, ábrelo y,
+            si Android lo pide, permite «instalar aplicaciones desconocidas» para el navegador
+            o el gestor de archivos. Las versiones nuevas se instalan encima de la anterior.
+
+            Compilada desde ${{ github.sha }}.

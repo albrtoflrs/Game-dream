@@ -3,6 +3,11 @@ name = "game_dream"
 version = "0.1.0"
 edition = "2024"
 
+# El juego es una biblioteca (`src/lib.rs`) con un ejecutable (`src/main.rs`).
+# `android/` la envuelve para Android.
+[workspace]
+members = ["android"]
+
 [dependencies]
 # Solo las partes del motor que usa el juego: así la versión web pesa mucho menos.
 bevy = { version = "0.20.1", default-features = false, features = [
@@ -48,6 +53,12 @@ opt-level = 3
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+# Versión Android: rápida y sin información de depuración (APK más pequeño).
+[profile.android]
+inherits = "release"
+strip = "debuginfo"
+panic = "abort"
 
 # Versión web (móvil): optimizada en tamaño para que cargue rápido.
 [profile.web]
