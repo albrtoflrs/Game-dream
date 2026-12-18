@@ -238,7 +238,6 @@ fn spawn_hud(mut commands: Commands, fonts: Res<UiFonts>, icons: Res<Icons>) {
     // --- Arma: nombre, icono y balas (debajo de la Lucidez) ----------------------
     commands
         .spawn((
-            InGame,
             WeaponPanel,
             Node {
                 position_type: PositionType::Absolute,
@@ -872,6 +871,8 @@ fn update_touch_ui(
 
 #[allow(clippy::type_complexity)]
 fn update_weapon_hud(
+    state: Res<State<GameState>>,
+    capture: Option<Res<crate::capture::CaptureConfig>>,
     arsenal: Res<crate::combat::Arsenal>,
     touch: Res<TouchState>,
     icon_set: Res<Icons>,
@@ -883,9 +884,9 @@ fn update_weapon_hud(
     mut reticle: Query<&mut ImageNode, (With<AimReticle>, Without<WeaponIcon>)>,
 ) {
     use crate::combat::Weapon;
-    let armed = arsenal.equipped != Weapon::Hands
-        || arsenal.has(Weapon::Club)
-        || arsenal.has(Weapon::Revolver);
+    // Solo jugando y cuando ya tienes algún arma.
+    let playing = capture.is_some() || *state.get() == GameState::Playing;
+    let armed = playing && (arsenal.has(Weapon::Club) || arsenal.has(Weapon::Revolver));
     for mut vis in &mut panel {
         vis.set_if_neq(if armed { Visibility::Inherited } else { Visibility::Hidden });
     }

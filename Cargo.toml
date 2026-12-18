@@ -57,7 +57,7 @@ lto = "thin"
 # Versión Android: rápida y sin información de depuración (APK más pequeño).
 [profile.android]
 inherits = "release"
-strip = "debuginfo"
+strip = true
 panic = "abort"
 
 # Versión web (móvil): optimizada en tamaño para que cargue rápido.
