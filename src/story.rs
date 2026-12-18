@@ -41,7 +41,8 @@ pub struct StoryEvent(pub Beat);
 /// Una línea de subtítulo.
 #[derive(Debug, Clone)]
 pub struct Line {
-    /// Identificador del archivo de voz.
+    /// Identificador del archivo de voz (se usará al añadir las grabaciones).
+    #[allow(dead_code)]
     pub id: &'static str,
     pub speaker: &'static str,
     pub text: &'static str,

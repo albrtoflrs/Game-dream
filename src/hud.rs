@@ -55,16 +55,6 @@ struct FocusReticle;
 #[derive(Component)]
 struct HelpPanel;
 #[derive(Component)]
-struct MenuOverlay;
-#[derive(Component)]
-struct MenuKicker;
-#[derive(Component)]
-struct MenuTitle;
-#[derive(Component)]
-struct MenuAction;
-#[derive(Component)]
-struct MenuFoot;
-#[derive(Component)]
 struct TouchButtonUi(TouchButton);
 #[derive(Component)]
 struct TouchIcon(TouchButton);
@@ -77,27 +67,41 @@ struct StickKnob;
 #[derive(Component)]
 struct RotateHint;
 
-/// Tipografía de los rótulos (Cormorant Garamond). El resto usa Inter,
-/// instalada como fuente por defecto.
+/// Tipografías: Inter (por defecto, textos), Saira Condensed (rótulos y menús,
+/// fina y condensada) y Cormorant Garamond (detalles).
 #[derive(Resource)]
-struct TitleFont(Handle<Font>);
+pub struct UiFonts {
+    #[allow(dead_code)]
+    pub serif: Handle<Font>,
+    pub condensed: Handle<Font>,
+    pub condensed_light: Handle<Font>,
+}
+
+/// Los demás módulos que crean interfaz se ordenan después de esta preparación.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HudSetup;
+
+/// Elementos que solo se ven mientras se juega (no en el menú).
+#[derive(Component)]
+struct InGame;
 
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (load_assets, spawn_hud).chain()).add_systems(
-            Update,
-            (
-                update_dial,
-                update_prompt,
-                update_texts,
-                update_fade,
-                update_menu,
-                toggle_help,
-                update_touch_ui,
-            ),
-        );
+        app.add_systems(Startup, (load_assets, spawn_hud).chain().in_set(HudSetup))
+            .add_systems(
+                Update,
+                (
+                    update_dial,
+                    update_prompt,
+                    update_texts,
+                    update_fade,
+                    toggle_help,
+                    update_touch_ui,
+                    show_in_game,
+                ),
+            );
     }
 }
 
@@ -106,10 +110,15 @@ fn load_assets(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, mut imag
     let inter = Font::from_bytes(include_bytes!("../assets/fuentes/Inter.ttf").to_vec());
     // Sustituye la fuente por defecto de Bevy (que no tiene tildes).
     let _ = fonts.insert(&Handle::<Font>::default(), inter);
-    let title = fonts.add(Font::from_bytes(
-        include_bytes!("../assets/fuentes/CormorantGaramond.ttf").to_vec(),
-    ));
-    commands.insert_resource(TitleFont(title));
+    let mut load = |bytes: &[u8]| fonts.add(Font::from_bytes(bytes.to_vec()));
+    let serif = load(include_bytes!("../assets/fuentes/CormorantGaramond.ttf"));
+    let condensed = load(include_bytes!("../assets/fuentes/SairaCondensed-Regular.ttf"));
+    let condensed_light = load(include_bytes!("../assets/fuentes/SairaCondensed-Light.ttf"));
+    commands.insert_resource(UiFonts {
+        serif,
+        condensed,
+        condensed_light,
+    });
     commands.insert_resource(crate::icons::build(&mut images));
 }
 
@@ -120,7 +129,7 @@ fn sans(size: f32) -> TextFont {
     }
 }
 
-fn serif(handle: &Handle<Font>, size: f32) -> TextFont {
+fn condensed(handle: &Handle<Font>, size: f32) -> TextFont {
     TextFont {
         font: FontSource::Handle(handle.clone()),
         font_size: size.into(),
@@ -147,18 +156,21 @@ fn rule(width: f32, alpha: f32) -> impl Bundle {
     )
 }
 
-fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
+fn spawn_hud(mut commands: Commands, fonts: Res<UiFonts>, icons: Res<Icons>) {
     // --- Lucidez: la esfera del reloj (arriba a la izquierda) -----------------
     const DIAL: f32 = 46.0;
     commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            left: px(28),
-            top: px(24),
-            column_gap: px(12),
-            align_items: AlignItems::Center,
-            ..default()
-        })
+        .spawn((
+            InGame,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(28),
+                top: px(24),
+                column_gap: px(12),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        ))
         .with_children(|row| {
             row.spawn(Node {
                 width: px(DIAL),
@@ -211,7 +223,7 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
                     BackgroundColor(ink(0.6)),
                 ));
             });
-            row.spawn((Text::new("Lucidez"), sans(12.0), TextColor(ink(0.55)), shadow()));
+            row.spawn((Text::new("LUCIDEZ"), condensed(&fonts.condensed, 13.0), TextColor(ink(0.55)), shadow()));
         });
 
     // --- Retícula de la Lente --------------------------------------------------
@@ -274,7 +286,7 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
 
     // --- Subtítulos ------------------------------------------------------------
     commands
-        .spawn(Node {
+        .spawn((InGame, Node {
             position_type: PositionType::Absolute,
             width: percent(100),
             bottom: px(36),
@@ -283,9 +295,9 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
             row_gap: px(6),
             padding: UiRect::horizontal(px(220)),
             ..default()
-        })
+        }))
         .with_children(|col| {
-            col.spawn((SubtitleSpeaker, Text::new(""), sans(11.0), TextColor(WARM), shadow()));
+            col.spawn((SubtitleSpeaker, Text::new(""), condensed(&fonts.condensed, 13.0), TextColor(WARM), shadow()));
             col.spawn((
                 SubtitleText,
                 Text::new(""),
@@ -298,14 +310,14 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
 
     // --- Pista (arriba, centrada) ----------------------------------------------
     commands
-        .spawn(Node {
+        .spawn((InGame, Node {
             position_type: PositionType::Absolute,
             width: percent(100),
             top: px(30),
             justify_content: JustifyContent::Center,
             padding: UiRect::horizontal(px(140)),
             ..default()
-        })
+        }))
         .with_children(|row| {
             row.spawn((
                 HintText,
@@ -319,19 +331,18 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
 
     // --- Rótulo de capítulo ----------------------------------------------------
     commands
-        .spawn(Node {
+        .spawn((InGame, Node {
             position_type: PositionType::Absolute,
-            width: percent(100),
-            top: percent(36),
+            left: percent(7),
+            top: percent(38),
             flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(14),
+            row_gap: px(10),
             ..default()
-        })
+        }))
         .with_children(|col| {
-            col.spawn((TitleKicker, Text::new(""), sans(12.0), TextColor(ink(0.0))));
-            col.spawn((TitleRule, rule(36.0, 0.0)));
-            col.spawn((TitleMain, Text::new(""), serif(&title.0, 56.0), TextColor(ink(0.0)), shadow()));
+            col.spawn((TitleKicker, Text::new(""), condensed(&fonts.condensed, 14.0), TextColor(ink(0.0)), shadow()));
+            col.spawn((TitleMain, Text::new(""), condensed(&fonts.condensed_light, 60.0), TextColor(ink(0.0)), shadow()));
+            col.spawn((TitleRule, rule(48.0, 0.0)));
         });
 
     // --- Controles táctiles ----------------------------------------------------
@@ -387,7 +398,7 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
                         shadow(),
                         Node {
                             position_type: PositionType::Absolute,
-                            right: px(size + 10.0),
+                            bottom: px(size + 6.0),
                             ..default()
                         },
                     ));
@@ -447,7 +458,7 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
             Visibility::Hidden,
         ))
         .with_children(|panel| {
-            panel.spawn((Text::new("Controles"), serif(&title.0, 24.0), TextColor(INK)));
+            panel.spawn((Text::new("CONTROLES"), condensed(&fonts.condensed_light, 26.0), TextColor(INK)));
             for (key, action) in [
                 ("WASD", "Moverse"),
                 ("Ratón", "Mirar"),
@@ -499,7 +510,7 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
             GlobalZIndex(30),
         ))
         .with_children(|c| {
-            c.spawn((Text::new("Gira el teléfono"), serif(&title.0, 34.0), TextColor(INK)));
+            c.spawn((Text::new("GIRA EL TELÉFONO"), condensed(&fonts.condensed_light, 40.0), TextColor(INK)));
             c.spawn(rule(36.0, 0.4));
             c.spawn((Text::new("La casa se recorre en horizontal"), sans(13.0), TextColor(ink(0.6))));
         });
@@ -517,45 +528,6 @@ fn spawn_hud(mut commands: Commands, title: Res<TitleFont>, icons: Res<Icons>) {
         GlobalZIndex(10),
     ));
 
-    // --- Pantalla de inicio y pausa --------------------------------------------
-    commands
-        .spawn((
-            MenuOverlay,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                row_gap: px(16),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.01, 0.012, 0.02, 0.78)),
-            GlobalZIndex(20),
-            Visibility::Hidden,
-        ))
-        .with_children(|menu| {
-            menu.spawn((MenuKicker, Text::new(""), sans(12.0), TextColor(ink(0.6))));
-            menu.spawn(rule(36.0, 0.45));
-            menu.spawn((MenuTitle, Text::new(""), serif(&title.0, 64.0), TextColor(INK)));
-            menu.spawn(Node {
-                height: px(26),
-                ..default()
-            });
-            menu.spawn((MenuAction, Text::new(""), sans(14.0), TextColor(INK)));
-            menu.spawn((
-                MenuFoot,
-                Text::new(""),
-                sans(11.0),
-                TextColor(ink(0.4)),
-                Node {
-                    position_type: PositionType::Absolute,
-                    bottom: px(26),
-                    ..default()
-                },
-            ));
-        });
 }
 
 fn update_dial(
@@ -655,11 +627,11 @@ fn update_texts(
     let (kicker, title, title_t) = narrative.title.unwrap_or(("", "", 0.0));
     let alpha = (title_t / 1.5).min(1.0);
     for (mut t, mut c) in &mut texts.p3() {
-        set(&mut t, kicker);
+        set(&mut t, &kicker.to_uppercase());
         c.0 = ink(0.65 * alpha);
     }
     for (mut t, mut c) in &mut texts.p4() {
-        set(&mut t, title);
+        set(&mut t, &title.to_uppercase());
         c.0 = ink(alpha);
     }
     for mut c in &mut texts.p5() {
@@ -678,61 +650,6 @@ fn update_fade(time: Res<Time>, mut fade: ResMut<Fade>, mut overlay: Query<&mut 
     fade.alpha += (fade.target - fade.alpha).clamp(-step, step);
     for mut color in &mut overlay {
         color.0 = Color::srgba(0.0, 0.0, 0.0, fade.alpha);
-    }
-}
-
-#[allow(clippy::type_complexity)]
-fn update_menu(
-    time: Res<Time>,
-    state: Res<State<GameState>>,
-    touch: Res<TouchState>,
-    capture: Option<Res<crate::capture::CaptureConfig>>,
-    mut overlay: Query<&mut Visibility, With<MenuOverlay>>,
-    mut texts: ParamSet<(
-        Query<&mut Text, With<MenuKicker>>,
-        Query<&mut Text, With<MenuTitle>>,
-        Query<(&mut Text, &mut TextColor), With<MenuAction>>,
-        Query<&mut Text, With<MenuFoot>>,
-    )>,
-) {
-    let web = cfg!(target_arch = "wasm32");
-    let content = match (state.get(), capture.is_some()) {
-        (_, true) | (GameState::Playing, _) => None,
-        (GameState::Start, _) => Some((
-            "CAPÍTULO 1",
-            "La casa que respira",
-            if web { "Toca la pantalla para entrar" } else { "Haz clic para entrar" },
-            if web {
-                "Prototipo · Juega en horizontal · Mejor con auriculares"
-            } else {
-                "Prototipo · Mejor con auriculares · H muestra los controles"
-            },
-        )),
-        (GameState::Paused, _) => Some((
-            "PAUSA",
-            "La casa espera",
-            if touch.active || web { "Toca para continuar" } else { "Haz clic para continuar" },
-            if web { "" } else { "F10 para salir" },
-        )),
-    };
-    for mut vis in &mut overlay {
-        vis.set_if_neq(if content.is_some() { Visibility::Inherited } else { Visibility::Hidden });
-    }
-    let Some((kicker, title, action, foot)) = content else { return };
-    for mut t in &mut texts.p0() {
-        set(&mut t, kicker);
-    }
-    for mut t in &mut texts.p1() {
-        set(&mut t, title);
-    }
-    // La llamada a la acción "respira" despacio.
-    let pulse = 0.45 + 0.45 * (time.elapsed_secs() * 1.6).sin().abs();
-    for (mut t, mut c) in &mut texts.p2() {
-        set(&mut t, action);
-        c.0 = ink(pulse);
-    }
-    for mut t in &mut texts.p3() {
-        set(&mut t, foot);
     }
 }
 
@@ -819,5 +736,16 @@ fn update_touch_ui(
     let portrait = windows.iter().next().is_some_and(|w| w.height() > w.width() * 1.05);
     for mut vis in &mut stick_parts.p2() {
         vis.set_if_neq(if touch.active && portrait { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+fn show_in_game(
+    state: Res<State<GameState>>,
+    capture: Option<Res<crate::capture::CaptureConfig>>,
+    mut nodes: Query<&mut Visibility, With<InGame>>,
+) {
+    let visible = capture.is_some() || *state.get() == GameState::Playing;
+    for mut vis in &mut nodes {
+        vis.set_if_neq(if visible { Visibility::Inherited } else { Visibility::Hidden });
     }
 }

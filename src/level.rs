@@ -110,14 +110,14 @@ impl Palette {
                 ..default()
             })
         };
-        let wall = mat(Color::srgb(0.80, 0.79, 0.75), 0.92);
-        let ceiling = mat(Color::srgb(0.83, 0.83, 0.80), 0.95);
-        let carpet = mat(Color::srgb(0.47, 0.42, 0.35), 1.0);
+        let wall = mat(Color::srgb(0.87, 0.86, 0.82), 0.9);
+        let ceiling = mat(Color::srgb(0.88, 0.88, 0.85), 0.95);
+        let carpet = mat(Color::srgb(0.64, 0.6, 0.52), 1.0);
         let oak = mat(Color::srgb(0.50, 0.40, 0.29), 0.45);
-        let concrete = mat(Color::srgb(0.52, 0.52, 0.50), 0.32);
-        let door = mat(Color::srgb(0.86, 0.85, 0.81), 0.55);
+        let concrete = mat(Color::srgb(0.66, 0.64, 0.6), 0.28);
+        let door = mat(Color::srgb(0.92, 0.91, 0.88), 0.5);
         let trim = mat(Color::srgb(0.90, 0.89, 0.86), 0.6);
-        let leather = mat(Color::srgb(0.62, 0.53, 0.42), 0.55);
+        let leather = mat(Color::srgb(0.78, 0.71, 0.6), 0.55);
         let ceramic = mat(Color::srgb(0.93, 0.93, 0.92), 0.25);
         let mannequin = mat(Color::srgb(0.82, 0.78, 0.72), 0.65);
         let crt_plastic = mat(Color::srgb(0.16, 0.16, 0.17), 0.5);

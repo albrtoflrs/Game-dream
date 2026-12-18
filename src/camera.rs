@@ -146,8 +146,11 @@ fn rotate_rig(mut rig: ResMut<CameraRig>, input: Res<PlayerInput>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn follow_player(
     time: Res<Time>,
+    state: Res<State<crate::GameState>>,
+    capture: Option<Res<crate::capture::CaptureConfig>>,
     mut rig: ResMut<CameraRig>,
     lucidity: Res<Lucidity>,
     players: Query<(Entity, &Transform, &Motor), With<Player>>,
@@ -161,6 +164,19 @@ fn follow_player(
         return;
     };
     let dt = time.delta_secs().min(0.1);
+
+    // Menú principal: plano fijo, Adrián a contraluz con una leve respiración de cámara.
+    if *state.get() == crate::GameState::Start && capture.is_none() {
+        let t = time.elapsed_secs();
+        let drift = Vec3::new((t * 0.21).sin() * 0.04, (t * 0.33).sin() * 0.015, 0.0);
+        *cam_tf = Transform::from_translation(crate::menu::MENU_CAMERA + drift)
+            .looking_at(crate::menu::MENU_LOOK_AT, Vec3::Y);
+        if let Projection::Perspective(p) = projection.as_mut() {
+            p.fov = 38f32.to_radians();
+        }
+        rig.pivot = None;
+        return;
+    }
 
     // Punto de giro: a la altura de los ojos (más bajo al agacharse).
     let eye = 1.66 - 0.5 * motor.crouch;

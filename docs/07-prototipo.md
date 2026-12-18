@@ -4,6 +4,21 @@ Primer prototipo en Rust con **Bevy 0.20** y física **Avian 0.8**. Es una versi
 formas simples con **la iluminación, la cámara y las mecánicas reales**. Cuando lleguen los modelos y
 texturas, se sustituyen las cajas y todo lo demás sigue funcionando.
 
+## Jugar en el móvil
+
+El prototipo funciona **en el navegador del teléfono** (Chrome en Android, Safari en iPhone), sin
+instalar nada. Ábrelo desde el artefacto **"La casa que respira"** en claude.ai, pon el móvil en
+horizontal y toca **Iniciar partida**. La primera carga descarga unos 32 MB.
+
+**Controles táctiles:**
+- **Mitad izquierda:** joystick (aparece donde pones el dedo). Llévalo al borde para correr.
+- **Mitad derecha:** arrastra para mirar.
+- **Ojo:** Lente de percepción (mantener) · **Reloj:** ritual (mantener, quieto).
+- **Flecha arriba / abajo:** saltar / agacharse · **Usar:** aparece solo cuando hay algo cerca.
+- **II** arriba a la derecha: pausa.
+
+Para regenerar la versión web: `herramientas/compilar_web.sh` (genera `web/dist`).
+
 ## Qué incluye
 
 | Sistema | Estado |
@@ -21,6 +36,8 @@ texturas, se sustituyen las cajas y todo lo demás sigue funcionando.
 | Puertas que se abren, puerta que se cierra de golpe, puertas falsas | ✅ |
 | Subtítulos con identificadores de voz (`C1_ADRIAN_0001`…) listos para tus grabaciones | ✅ |
 | Colapso al llegar a 0 de Lucidez y reaparición en el punto de control | ✅ |
+| Menú principal y de pausa cinematográficos (Iniciar, Ajustes, Controles, Pantalla completa) | ✅ |
+| Controles táctiles y versión web para móvil | ✅ |
 | Combate | ⏳ Siguiente paso |
 | Modelos, animaciones, texturas, sonido | ⏳ Cuando lleguen tus recursos |
 
@@ -108,4 +125,7 @@ cada uno en la carpeta `capturas/` y se cierra.
 | `src/story.rs` | Subtítulos, pistas y momentos de guion |
 | `src/hud.rs` | Interfaz |
 | `src/input.rs` | Teclado, ratón y mando |
+| `src/menu.rs` | Menú principal y de pausa |
+| `src/touch.rs` | Controles táctiles |
+| `src/icons.rs` | Iconos de la interfaz, dibujados por código |
 | `src/capture.rs` | Modo de capturas automáticas |

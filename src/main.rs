@@ -25,6 +25,7 @@ mod input;
 mod interaction;
 mod level;
 mod lucidity;
+mod menu;
 mod player;
 mod residents;
 mod story;
@@ -32,7 +33,6 @@ mod touch;
 
 use avian3d::prelude::*;
 use bevy::{
-    input::touch::Touches,
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PresentMode},
 };
@@ -81,8 +81,8 @@ fn main() {
     let mut app = App::new();
     app.insert_resource(ClearColor(Color::srgb(0.003, 0.004, 0.007)))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.55, 0.62, 0.85),
-            brightness: 24.0,
+            color: Color::srgb(0.72, 0.76, 0.86),
+            brightness: 9.0,
             ..default()
         })
         .insert_resource(quality)
@@ -104,12 +104,13 @@ fn main() {
             story::StoryPlugin,
             hud::HudPlugin,
             touch::TouchPlugin,
+            menu::MenuPlugin,
         ));
 
     if let Some(config) = capture {
         app.insert_resource(config).add_plugins(capture::CapturePlugin);
     } else {
-        app.add_systems(Update, (start_on_click, pause_on_escape, resume_on_click));
+        app.add_systems(Update, pause_on_escape);
     }
 
     app.run();
@@ -148,29 +149,6 @@ fn grab_cursor(cursor: &mut CursorOptions, grab: bool) {
     };
 }
 
-/// Primer clic: empieza la partida y captura el ratón.
-fn start_on_click(
-    state: Res<State<GameState>>,
-    mut next: ResMut<NextState<GameState>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    touches: Res<Touches>,
-    mut cursor: Single<&mut CursorOptions>,
-) {
-    if *state.get() != GameState::Start {
-        return;
-    }
-    if touches.any_just_pressed() {
-        next.set(GameState::Playing);
-    } else if mouse.just_pressed(MouseButton::Left)
-        || keys.just_pressed(KeyCode::Enter)
-        || keys.just_pressed(KeyCode::Space)
-    {
-        grab_cursor(&mut cursor, true);
-        next.set(GameState::Playing);
-    }
-}
-
 fn pause_on_escape(
     state: Res<State<GameState>>,
     mut next: ResMut<NextState<GameState>>,
@@ -186,24 +164,6 @@ fn pause_on_escape(
     if *state.get() == GameState::Playing && pause_pressed {
         grab_cursor(&mut cursor, false);
         next.set(GameState::Paused);
-    }
-}
-
-fn resume_on_click(
-    state: Res<State<GameState>>,
-    mut next: ResMut<NextState<GameState>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    touches: Res<Touches>,
-    mut cursor: Single<&mut CursorOptions>,
-) {
-    if *state.get() != GameState::Paused {
-        return;
-    }
-    if touches.any_just_pressed() {
-        next.set(GameState::Playing);
-    } else if mouse.just_pressed(MouseButton::Left) {
-        grab_cursor(&mut cursor, true);
-        next.set(GameState::Playing);
     }
 }
 
