@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>La casa que respira</title>
+<meta name="claude:search" content="Prototipo jugable de un juego de terror psicológico en tercera persona: un mentalista atrapado en la mente de su paciente recorre una casa minimalista de los años 90 con un pasillo que se repite sin fin. Se juega en el navegador, en el móvil con controles táctiles o en el ordenador con teclado y ratón. Estética oscura, limpia y liminal.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#030406">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400&family=Inter:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#030406;--ink:#ecebe3;--dim:rgba(236,235,227,.5);--warm:#f2c78c}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;background:var(--bg);overflow:hidden;overscroll-behavior:none}
+body{color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+#carga{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:var(--bg);transition:opacity 1.2s ease;z-index:2;padding:24px;text-align:center}
+#carga.fuera{opacity:0;pointer-events:none}
+.kicker{font-size:11px;letter-spacing:.02em;color:var(--dim)}
+.regla{width:36px;height:1px;background:var(--dim)}
+h1{font:400 clamp(40px,8vw,64px)/1.05 "Cormorant Garamond",Georgia,serif;color:var(--ink)}
+#barra{width:min(260px,60vw);height:1px;background:rgba(236,235,227,.14);margin-top:28px;overflow:hidden}
+#barra i{display:block;height:100%;width:0;background:var(--warm);transition:width .2s linear}
+#estado{font-size:12px;color:var(--dim);min-height:18px}
+#error{display:none;max-width:420px;font-size:13px;color:var(--ink)}
+@media (prefers-reduced-motion:reduce){#carga{transition:none}#barra i{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="juego"></canvas>
+<div id="carga">
+  <p class="kicker">CAPÍTULO 1</p>
+  <div class="regla"></div>
+  <h1>La casa que respira</h1>
+  <div id="barra"><i></i></div>
+  <p id="estado">Preparando la casa…</p>
+  <p id="error"></p>
+</div>
+<script type="module">
+import init from "./game_dream.js";
+{
+  const carga = document.getElementById("carga");
+  const barra = document.querySelector("#barra i");
+  const estado = document.getElementById("estado");
+  const error = document.getElementById("error");
+  const mb = (n) => (n / 1048576).toFixed(1).replace(".", ",") + " MB";
+
+  // El juego necesita WebGL2 (lo tienen casi todos los móviles desde 2021).
+  const gl = document.createElement("canvas").getContext("webgl2");
+
+  // Descarga con progreso. Devuelve los bytes tal cual llegan.
+  async function descargar(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("No se pudo descargar el juego (" + res.status + ").");
+    const total = Number(res.headers.get("Content-Length")) || 0;
+    if (!res.body) return new Uint8Array(await res.arrayBuffer());
+    const lector = res.body.getReader();
+    const trozos = [];
+    let recibido = 0;
+    for (;;) {
+      const { done, value } = await lector.read();
+      if (done) break;
+      trozos.push(value);
+      recibido += value.length;
+      if (total) barra.style.width = Math.min(100, (recibido / total) * 100) + "%";
+      estado.textContent = total ? mb(recibido) + " de " + mb(total) : mb(recibido) + " descargados";
+    }
+    const datos = new Uint8Array(recibido);
+    let pos = 0;
+    for (const t of trozos) { datos.set(t, pos); pos += t.length; }
+    return datos;
+  }
+
+  // Copia comprimida (.wasm.gz, unas 3 veces menor): solo si el servidor la admite.
+  // El alojamiento actual no sirve archivos .gz, así que está desactivada.
+  const USAR_COMPRIMIDO = false;
+
+  // Primero la copia comprimida (si está activada); si algo falla, la normal.
+  async function obtenerJuego() {
+    if (USAR_COMPRIMIDO && "DecompressionStream" in window) {
+      try {
+        const gz = await descargar("./game_dream_bg.wasm.gz");
+        // Si el servidor ya la descomprimió, empieza por "\0asm".
+        if (gz[0] === 0 && gz[1] === 0x61) return gz;
+        estado.textContent = "Descomprimiendo…";
+        const flujo = new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return new Uint8Array(await new Response(flujo).arrayBuffer());
+      } catch (e) {
+        console.warn("Copia comprimida no disponible, uso la normal:", e);
+      }
+    }
+    return descargar("./game_dream_bg.wasm");
+  }
+
+  async function arrancar() {
+    if (!gl) throw new Error("Este navegador no admite WebGL2. Prueba con Chrome o Safari actualizados.");
+    const bytes = await obtenerJuego();
+    barra.style.width = "100%";
+    estado.textContent = "Abriendo la puerta…";
+    // Ocultar la pantalla de carga cuando el juego ya dibuja.
+    requestAnimationFrame(() => setTimeout(() => carga.classList.add("fuera"), 900));
+    await init({ module_or_path: bytes });
+  }
+
+  // Pantalla completa y horizontal al primer toque (si el navegador lo permite).
+  addEventListener("pointerdown", () => {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      el.requestFullscreen().then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
+    }
+  }, { once: true });
+
+  arrancar().catch((e) => {
+    // Bevy usa una excepción para ceder el control al navegador: no es un error.
+    if (String(e).includes("Using exceptions for control flow")) return;
+    console.error(e);
+    estado.textContent = "";
+    error.style.display = "block";
+    error.textContent = "No se ha podido iniciar el juego. " + (e && e.message ? e.message : e);
+    carga.classList.remove("fuera");
+  });
+}
+</script>
+</body>
+</html>

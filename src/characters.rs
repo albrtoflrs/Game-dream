@@ -1,0 +1,359 @@
+//! Personajes 3D (generados con `herramientas/personajes/construir_personajes.py`)
+//! y su animación procedural.
+//!
+//! Los modelos van incrustados en el ejecutable (también en la versión web), así
+//! que no hay que descargar nada más. No traen animaciones: se animan por código
+//! moviendo los huesos (caminar, correr, agacharse, respirar, gestos con el reloj).
+//! Cuando haya animaciones de captura de movimiento, se sustituye `pose_*`.
+
+use std::{
+    collections::HashMap,
+    f32::consts::{PI, TAU},
+    path::{Path, PathBuf},
+};
+
+use bevy::{asset::io::embedded::EmbeddedAssetRegistry, prelude::*};
+
+use crate::{
+    lucidity::Lucidity,
+    player::{HALF_HEIGHT, Motor, Player, WatchLight},
+};
+
+/// Qué modelo cargar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Model {
+    Adrian,
+    Tenant,
+    Resident,
+}
+
+impl Model {
+    fn path(self) -> &'static str {
+        match self {
+            Model::Adrian => "embedded://modelos/adrian.glb",
+            Model::Tenant => "embedded://modelos/inquilino.glb",
+            Model::Resident => "embedded://modelos/residente.glb",
+        }
+    }
+}
+
+/// Cómo se anima un personaje.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Animator {
+    /// Adrián: sigue el movimiento del jugador.
+    Player,
+    /// Residente: postura congelada y extraña; cambia con la semilla.
+    Frozen { seed: u32 },
+    /// El Inquilino: endereza un cuadro con una mano, la cabeza vuelta hacia ti.
+    Tenant,
+}
+
+/// Raíz de un personaje dentro de su entidad (el modelo cuelga de aquí).
+#[derive(Component)]
+pub struct Rig {
+    pub animator: Animator,
+    bones: Option<HashMap<&'static str, Bone>>,
+    phase: f32,
+}
+
+impl Rig {
+    pub fn new(animator: Animator) -> Self {
+        Self {
+            animator,
+            bones: None,
+            phase: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Bone {
+    entity: Entity,
+    /// Rotación local en la postura de reposo.
+    local: Quat,
+    /// Rotación respecto a la raíz del modelo en reposo.
+    model: Quat,
+    /// Dirección del hueso (de su inicio al de su primer hijo) en reposo.
+    dir: Vec3,
+}
+
+const BONES: [&str; 24] = [
+    "root", "spine05", "spine04", "spine03", "spine02", "spine01", "neck", "head",
+    "clavicle.L", "upperarm.L", "lowerarm.L", "hand.L",
+    "clavicle.R", "upperarm.R", "lowerarm.R", "hand.R",
+    "pelvis.L", "upperleg.L", "lowerleg.L", "foot.L",
+    "pelvis.R", "upperleg.R", "lowerleg.R", "foot.R",
+];
+
+/// Hijo que define la dirección de cada hueso.
+fn child_of(bone: &str) -> Option<&'static str> {
+    Some(match bone {
+        "upperarm.L" => "lowerarm.L",
+        "lowerarm.L" => "hand.L",
+        "upperarm.R" => "lowerarm.R",
+        "lowerarm.R" => "hand.R",
+        "upperleg.L" => "lowerleg.L",
+        "lowerleg.L" => "foot.L",
+        "upperleg.R" => "lowerleg.R",
+        "lowerleg.R" => "foot.R",
+        "spine02" => "spine01",
+        "neck" => "head",
+        _ => return None,
+    })
+}
+
+pub struct CharactersPlugin;
+
+impl Plugin for CharactersPlugin {
+    fn build(&self, app: &mut App) {
+        let registry = app.world_mut().resource_mut::<EmbeddedAssetRegistry>();
+        for (name, bytes) in [
+            ("modelos/adrian.glb", include_bytes!("../assets/modelos/adrian.glb").as_slice()),
+            ("modelos/inquilino.glb", include_bytes!("../assets/modelos/inquilino.glb").as_slice()),
+            ("modelos/residente.glb", include_bytes!("../assets/modelos/residente.glb").as_slice()),
+        ] {
+            registry.insert_asset(PathBuf::from(name), Path::new(name), bytes);
+        }
+        app.add_systems(
+            Update,
+            (bind_rigs, animate_rigs)
+                .chain()
+                .after(crate::player::PlayerSystems::Move)
+                .after(crate::corridor::CorridorSystems),
+        );
+    }
+}
+
+/// Crea el modelo de un personaje como hijo de `parent`, con los pies en `feet_offset`.
+pub fn spawn_model(commands: &mut Commands, assets: &AssetServer, parent: Entity, model: Model, animator: Animator, feet_offset: f32) -> Entity {
+    let handle = assets.load(GltfAssetLabel::Scene(0).from_asset(model.path()));
+    let root = commands
+        .spawn((
+            Rig::new(animator),
+            WorldAssetRoot(handle),
+            // Los modelos miran hacia +Z; en el juego "adelante" es -Z.
+            Transform::from_xyz(0.0, feet_offset, 0.0).with_rotation(Quat::from_rotation_y(PI)),
+            Visibility::default(),
+        ))
+        .id();
+    commands.entity(parent).add_child(root);
+    root
+}
+
+/// Cuando el modelo ya está en escena, localiza sus huesos y guarda la postura de reposo.
+fn bind_rigs(
+    mut commands: Commands,
+    mut rigs: Query<(Entity, &mut Rig)>,
+    children: Query<&Children>,
+    names: Query<(&Name, &Transform)>,
+    parents: Query<&ChildOf>,
+    transforms: Query<&Transform>,
+    players: Query<&Children, With<Player>>,
+    watch: Query<Entity, With<WatchLight>>,
+) {
+    for (rig_entity, mut rig) in &mut rigs {
+        if rig.bones.is_some() {
+            continue;
+        }
+        let mut found: HashMap<&'static str, Entity> = HashMap::new();
+        for e in children.iter_descendants(rig_entity) {
+            if let Ok((name, _)) = names.get(e) {
+                if let Some(b) = BONES.iter().find(|b| **b == name.as_str()) {
+                    found.insert(b, e);
+                }
+            }
+        }
+        if found.len() < BONES.len() {
+            continue; // aún cargando
+        }
+        // Rotación y posición de una entidad respecto a la raíz del personaje.
+        let model_space = |mut e: Entity| -> (Quat, Vec3) {
+            let mut chain = Vec::new();
+            while e != rig_entity {
+                if let Ok(t) = transforms.get(e) {
+                    chain.push(*t);
+                }
+                match parents.get(e) {
+                    Ok(p) => e = p.parent(),
+                    Err(_) => break,
+                }
+            }
+            let mut rot = Quat::IDENTITY;
+            let mut pos = Vec3::ZERO;
+            for t in chain.iter().rev() {
+                pos += rot * (t.translation * Vec3::ONE);
+                rot *= t.rotation;
+            }
+            (rot, pos)
+        };
+        let mut bones = HashMap::new();
+        for b in BONES {
+            let e = found[b];
+            let (model, pos) = model_space(e);
+            let dir = child_of(b)
+                .map(|c| (model_space(found[c]).1 - pos).normalize_or_zero())
+                .unwrap_or(model * Vec3::Y);
+            let local = names.get(e).map(|(_, t)| t.rotation).unwrap_or_default();
+            bones.insert(b, Bone { entity: e, local, model, dir });
+        }
+        // La luz del reloj pasa a la mano derecha de Adrián.
+        if rig.animator == Animator::Player {
+            if let (Ok(light), true) = (watch.single(), players.iter().any(|c| c.contains(&rig_entity))) {
+                commands.entity(found["hand.R"]).add_child(light);
+                commands.entity(light).insert(Transform::from_xyz(0.0, 0.08, 0.06));
+            }
+        }
+        rig.bones = Some(bones);
+    }
+}
+
+/// Pose: rotaciones en el espacio del modelo para algunos huesos, y desplazamiento vertical.
+#[derive(Default)]
+struct Pose {
+    rot: HashMap<&'static str, Quat>,
+    lift: f32,
+}
+
+impl Pose {
+    fn add(&mut self, bone: &'static str, q: Quat) {
+        let e = self.rot.entry(bone).or_insert(Quat::IDENTITY);
+        *e = q * *e;
+    }
+}
+
+/// Gira un hueso para que apunte en `target` (espacio del modelo).
+fn aim(bones: &HashMap<&'static str, Bone>, bone: &str, target: Vec3) -> Quat {
+    Quat::from_rotation_arc(bones[bone].dir, target.normalize())
+}
+
+fn rot_x(a: f32) -> Quat {
+    Quat::from_rotation_x(a)
+}
+
+/// Brazos caídos a los lados (los modelos están en postura en A).
+fn arms_down(p: &mut Pose, bones: &HashMap<&'static str, Bone>, spread: f32) {
+    p.add("upperarm.L", aim(bones, "upperarm.L", Vec3::new(spread, -1.0, -0.02)));
+    p.add("upperarm.R", aim(bones, "upperarm.R", Vec3::new(-spread, -1.0, -0.02)));
+}
+
+fn pose_player(bones: &HashMap<&'static str, Bone>, motor: &Motor, lucidity: &Lucidity, phase: f32, t: f32) -> Pose {
+    let mut p = Pose::default();
+    let speed = Vec2::new(motor.velocity.x, motor.velocity.z).length();
+    let walk = (speed / 2.1).min(1.0);
+    let run = ((speed - 2.1) / 2.3).clamp(0.0, 1.0);
+    let c = motor.crouch;
+
+    // Primero se fija la postura de reposo (brazos abajo) y luego se suman los gestos.
+    arms_down(&mut p, bones, 0.1);
+
+    // Piernas: zancada.
+    let leg_amp = 0.42 * walk + 0.32 * run;
+    let knee_amp = 0.55 * walk + 0.65 * run;
+    for (side, ph) in [("L", phase), ("R", phase + PI)] {
+        let swing = -leg_amp * ph.sin();
+        let knee = knee_amp * ph.cos().max(0.0);
+        p.add(if side == "L" { "upperleg.L" } else { "upperleg.R" }, rot_x(swing - 0.9 * c));
+        p.add(if side == "L" { "lowerleg.L" } else { "lowerleg.R" }, rot_x(knee + 1.7 * c));
+        p.add(if side == "L" { "foot.L" } else { "foot.R" }, rot_x(-0.8 * c));
+    }
+    // Brazos: balanceo contenido (Adrián camina rígido) y codos algo doblados.
+    let arm_amp = 0.16 * walk + 0.45 * run;
+    p.add("upperarm.L", rot_x(arm_amp * phase.sin()));
+    p.add("lowerarm.L", rot_x(-0.12 - 0.6 * run));
+    let mut right_arm = rot_x(-arm_amp * phase.sin());
+    let mut right_fore = rot_x(-0.12 - 0.6 * run);
+    // Lente: el reloj en alto, a la altura del pecho, mirando al frente.
+    if lucidity.focusing {
+        right_arm = aim(bones, "upperarm.R", Vec3::new(-0.25, -0.35, 1.0)) * aim(bones, "upperarm.R", Vec3::new(-0.1, -1.0, -0.02)).inverse();
+        right_fore = rot_x(-1.1);
+    }
+    // Ritual: el reloj junto al pecho y un pequeño golpe en cada toque.
+    if motor.ritual_time > 0.0 {
+        let tap = ((motor.ritual_time / 0.55).fract() * PI).sin();
+        right_arm = aim(bones, "upperarm.R", Vec3::new(0.05, -0.75, 0.55)) * aim(bones, "upperarm.R", Vec3::new(-0.1, -1.0, -0.02)).inverse();
+        right_fore = rot_x(-1.5 + 0.15 * tap);
+        p.add("head", rot_x(0.35));
+        p.add("upperarm.L", aim(bones, "upperarm.L", Vec3::new(-0.35, -0.6, 0.6)) * aim(bones, "upperarm.L", Vec3::new(0.1, -1.0, -0.02)).inverse());
+        p.add("lowerarm.L", rot_x(-1.2));
+    }
+    p.add("upperarm.R", right_arm);
+    p.add("lowerarm.R", right_fore);
+
+    // Torso: respiración, inclinación al correr y al agacharse.
+    let breath = (t * 1.25).sin() * 0.012;
+    p.add("spine02", rot_x(breath + 0.12 * run + 0.35 * c));
+    p.add("neck", rot_x(-0.04 * run - 0.15 * c));
+    // Sube y baja con cada paso; al agacharse, baja la cadera.
+    p.lift = -0.025 * (walk + run) * (phase * 2.0).cos().abs() - 0.42 * c;
+    p
+}
+
+/// Un número pseudoaleatorio estable entre -1 y 1.
+fn rnd(seed: u32, k: u32) -> f32 {
+    let x = ((seed.wrapping_mul(747_796_405).wrapping_add(k.wrapping_mul(2_891_336_453))) >> 8) as f32 / 16_777_216.0;
+    x * 2.0 - 1.0
+}
+
+fn pose_frozen(bones: &HashMap<&'static str, Bone>, seed: u32) -> Pose {
+    let mut p = Pose::default();
+    arms_down(&mut p, bones, 0.08);
+    // Brazos: a veces uno levantado hacia delante, como señalando.
+    p.add("upperarm.L", rot_x(-0.5 * rnd(seed, 1).max(0.0) * 2.0 + 0.1 * rnd(seed, 2)));
+    p.add("upperarm.R", rot_x(-0.6 * rnd(seed, 3).max(0.0) * 2.0 + 0.1 * rnd(seed, 4)));
+    p.add("lowerarm.L", rot_x(-0.3 * (rnd(seed, 5) + 1.0)));
+    p.add("lowerarm.R", rot_x(-0.3 * (rnd(seed, 6) + 1.0)));
+    // Cabeza ladeada en un ángulo que incomoda.
+    p.add("head", Quat::from_rotation_z(0.35 * rnd(seed, 7)) * rot_x(0.2 * rnd(seed, 8)));
+    p.add("neck", Quat::from_rotation_y(0.4 * rnd(seed, 9)));
+    p.add("spine02", rot_x(0.08 * rnd(seed, 10)));
+    p
+}
+
+fn pose_tenant(bones: &HashMap<&'static str, Bone>, t: f32) -> Pose {
+    let mut p = Pose::default();
+    arms_down(&mut p, bones, 0.06);
+    // Mano derecha en alto, enderezando un cuadro; la izquierda pegada al cuerpo.
+    p.add("upperarm.R", aim(bones, "upperarm.R", Vec3::new(-0.9, 0.35, 0.25)) * aim(bones, "upperarm.R", Vec3::new(-0.06, -1.0, -0.02)).inverse());
+    p.add("lowerarm.R", Quat::from_rotation_y(0.4) * rot_x(-0.5 + 0.04 * (t * 2.0).sin()));
+    // Postura impecable; la cabeza, vuelta hacia ti.
+    p.add("neck", Quat::from_rotation_y(-0.5));
+    p.add("head", Quat::from_rotation_y(-0.35) * Quat::from_rotation_z(0.05));
+    p
+}
+
+fn animate_rigs(
+    time: Res<Time>,
+    lucidity: Res<Lucidity>,
+    players: Query<&Motor, With<Player>>,
+    mut rigs: Query<(&mut Rig, &mut Transform)>,
+    mut bone_tf: Query<&mut Transform, Without<Rig>>,
+) {
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    for (mut rig, mut root_tf) in &mut rigs {
+        let Some(bones) = rig.bones.clone() else { continue };
+        let pose = match rig.animator {
+            Animator::Player => {
+                let Ok(motor) = players.single() else { continue };
+                let speed = Vec2::new(motor.velocity.x, motor.velocity.z).length();
+                // La fase avanza con la distancia recorrida (zancada de ~1,5 m).
+                rig.phase = (rig.phase + speed * dt * TAU / 1.5).rem_euclid(TAU);
+                let pose = pose_player(&bones, motor, &lucidity, rig.phase, t);
+                root_tf.translation.y = -HALF_HEIGHT + pose.lift;
+                pose
+            }
+            // La semilla del Residente cambia cada vez que se mueve sin ser visto.
+            Animator::Frozen { seed } => pose_frozen(&bones, seed),
+            Animator::Tenant => pose_tenant(&bones, t),
+        };
+        for b in BONES {
+            let bone = bones[b];
+            let q = pose.rot.get(b).copied().unwrap_or(Quat::IDENTITY);
+            // Rotación aplicada en el espacio del modelo, convertida al espacio local del hueso.
+            let local = bone.local * (bone.model.inverse() * q * bone.model);
+            if let Ok(mut tf) = bone_tf.get_mut(bone.entity) {
+                tf.rotation = local;
+            }
+        }
+    }
+}

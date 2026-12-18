@@ -1,0 +1,552 @@
+"""Construye los personajes del juego en Blender a partir del cuerpo base de MakeHuman (CC0).
+
+Uso (Blender sin ventana):
+    blender -b --factory-startup --python herramientas/personajes/construir_personajes.py -- <carpeta_makehuman> <carpeta_salida>
+
+La carpeta de MakeHuman se descarga con descargar_makehuman.sh. Genera:
+    adrian.glb      Adrián Vela: 1,95 m, delgado, cuello largo, traje azul marino, guantes blancos.
+    inquilino.glb   El Inquilino: 2,05 m, traje beige, corbata, cara simétrica, aro de llaves.
+    residente.glb   Los Residentes: maniquí liso, sin rasgos.
+
+Cómo se "viste" el cuerpo: cada vértice pertenece a una zona según el hueso que más lo
+mueve (torso, piernas, manos, pies, cabeza…). Cada zona recibe un material y se infla
+unos milímetros (la tela). Los detalles de la cara (cejas, labios, ojeras) se pintan con
+colores de vértice. Sin texturas: el modelo pesa muy poco y carga rápido en el móvil.
+"""
+
+import json
+import math
+import os
+import sys
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Euler, Vector
+
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+MH = ARGS[0] if ARGS else "makehuman"
+OUT = ARGS[1] if len(ARGS) > 1 else "assets/modelos"
+
+# ---------------------------------------------------------------------------
+# Esqueleto simplificado: (nombre, articulación de inicio, articulación de fin, padre, huesos de MakeHuman que absorbe)
+# ---------------------------------------------------------------------------
+SKELETON = [
+    ("root", "root____head", "root____tail", None, ["root"]),
+    ("spine05", "spine05____head", "spine05____tail", "root", ["spine05"]),
+    ("spine04", "spine04____head", "spine04____tail", "spine05", ["spine04"]),
+    ("spine03", "spine03____head", "spine03____tail", "spine04", ["spine03"]),
+    ("spine02", "spine02____head", "spine02____tail", "spine03", ["spine02", "breast.L", "breast.R"]),
+    ("spine01", "spine01____head", "spine01____tail", "spine02", ["spine01"]),
+    ("neck", "neck01____head", "neck03____tail", "spine01", ["neck01", "neck02", "neck03"]),
+    ("head", "head____head", "head____tail", "neck", ["head"]),
+]
+for s in ("L", "R"):
+    SKELETON += [
+        (f"clavicle.{s}", f"clavicle.{s}____head", f"shoulder01.{s}____tail", "spine01", [f"clavicle.{s}", f"shoulder01.{s}"]),
+        (f"upperarm.{s}", f"upperarm01.{s}____head", f"upperarm02.{s}____tail", f"clavicle.{s}", [f"upperarm01.{s}", f"upperarm02.{s}"]),
+        (f"lowerarm.{s}", f"lowerarm01.{s}____head", f"lowerarm02.{s}____tail", f"upperarm.{s}", [f"lowerarm01.{s}", f"lowerarm02.{s}"]),
+        (f"hand.{s}", f"wrist.{s}____head", f"wrist.{s}____tail", f"lowerarm.{s}", [f"wrist.{s}"]),
+        (f"pelvis.{s}", f"pelvis.{s}____head", f"pelvis.{s}____tail", "root", [f"pelvis.{s}"]),
+        (f"upperleg.{s}", f"upperleg01.{s}____head", f"upperleg02.{s}____tail", f"pelvis.{s}", [f"upperleg01.{s}", f"upperleg02.{s}"]),
+        (f"lowerleg.{s}", f"lowerleg01.{s}____head", f"lowerleg02.{s}____tail", f"upperleg.{s}", [f"lowerleg01.{s}", f"lowerleg02.{s}"]),
+        (f"foot.{s}", f"foot.{s}____head", f"foot.{s}____tail", f"lowerleg.{s}", [f"foot.{s}"]),
+    ]
+
+# Zonas del cuerpo según el hueso simplificado dominante.
+ZONE_OF_BONE = {
+    "root": "hips", "spine05": "torso", "spine04": "torso", "spine03": "torso", "spine02": "torso",
+    "spine01": "torso", "neck": "neck", "head": "head",
+}
+for s in ("L", "R"):
+    ZONE_OF_BONE.update({
+        f"clavicle.{s}": "torso", f"upperarm.{s}": "arm", f"lowerarm.{s}": "arm", f"hand.{s}": "hand",
+        f"pelvis.{s}": "hips", f"upperleg.{s}": "leg", f"lowerleg.{s}": "leg", f"foot.{s}": "foot",
+    })
+
+# ---------------------------------------------------------------------------
+# Personajes
+# ---------------------------------------------------------------------------
+CHARACTERS = {
+    "adrian": dict(
+        height=1.95, male=1.0, age=0.2, thin=0.9, tall=0.7, neck_stretch=0.035, mannequin=False,
+        skin=(0.80, 0.68, 0.61), suit=(0.055, 0.065, 0.12), shirt=(0.9, 0.9, 0.88), tie=None,
+        gloves=(0.93, 0.93, 0.91), shoes=(0.02, 0.02, 0.022), hair=(0.025, 0.022, 0.02),
+        iris=(0.52, 0.57, 0.6), brows=(0.06, 0.05, 0.045), smile=0.0, keys=False,
+        dark_circles=0.35,
+    ),
+    "inquilino": dict(
+        height=2.05, male=1.0, age=0.0, thin=0.8, tall=1.0, neck_stretch=0.02, mannequin=False,
+        skin=(0.82, 0.71, 0.63), suit=(0.55, 0.47, 0.34), shirt=(0.93, 0.92, 0.89), tie=(0.3, 0.2, 0.12),
+        gloves=(0.94, 0.94, 0.92), shoes=(0.02, 0.02, 0.02), hair=(0.12, 0.08, 0.055),
+        iris=(0.45, 0.5, 0.42), brows=(0.14, 0.1, 0.07), smile=1.0, keys=True,
+        dark_circles=0.0,
+    ),
+    "residente": dict(
+        height=1.80, male=0.5, age=0.0, thin=0.4, tall=0.2, neck_stretch=0.0, mannequin=True,
+        skin=(0.80, 0.76, 0.70), suit=None, shirt=None, tie=None, gloves=None, shoes=None, hair=None,
+        iris=None, brows=None, smile=0.0, keys=False, dark_circles=0.0,
+    ),
+}
+
+# Inflado de cada zona (metros): el grosor de la ropa.
+INFLATE = {"torso": 0.017, "arm": 0.013, "hips": 0.016, "leg": 0.013, "foot": 0.010, "hand": 0.002,
+           "neck": 0.004, "head": 0.0}
+
+
+# ---------------------------------------------------------------------------
+# Lectura de MakeHuman
+# ---------------------------------------------------------------------------
+def read_obj(path):
+    verts, uv, faces, group = [], [], [], None
+    for line in open(path, encoding="utf-8", errors="replace"):
+        if line.startswith("v "):
+            verts.append([float(x) for x in line.split()[1:4]])
+        elif line.startswith("g "):
+            group = line.split()[1]
+        elif line.startswith("f "):
+            idx = [int(p.split("/")[0]) - 1 for p in line.split()[1:]]
+            faces.append((group, idx))
+    return np.array(verts, dtype=np.float64), faces
+
+
+def read_target(path):
+    data = {}
+    for line in open(path):
+        if line.startswith("#") or not line.strip():
+            continue
+        i, x, y, z = line.split()
+        data[int(i)] = (float(x), float(y), float(z))
+    return data
+
+
+def apply_target(verts, target, weight):
+    for i, d in target.items():
+        verts[i] += np.array(d) * weight
+
+
+# ---------------------------------------------------------------------------
+# Construcción
+# ---------------------------------------------------------------------------
+def build(name, cfg):
+    verts, faces = read_obj(os.path.join(MH, "base.obj"))
+    skel = json.load(open(os.path.join(MH, "default.mhskel")))
+    weights_src = json.load(open(os.path.join(MH, "default_weights.mhw")))["weights"]
+
+    # Formas: sexo y edad, delgadez y estatura (archivos "target" de MakeHuman).
+    target = lambda f, w: w and apply_target(verts, read_target(os.path.join(MH, f)), w)
+    target("caucasian-male-young.target", cfg["male"] * (1 - cfg["age"]))
+    target("caucasian-male-old.target", cfg["male"] * cfg["age"])
+    target("universal-male-young-minmuscle-minweight.target", cfg["thin"])
+    target("male-young-averagemuscle-minweight-maxheight.target", cfg["tall"])
+
+    # De decímetros a metros; pies en el suelo, centrado.
+    verts *= 0.1
+    body_ids = sorted({i for g, f in faces if g == "body" for i in f})
+    body = verts[body_ids]
+    verts[:, 1] -= body[:, 1].min()
+    verts[:, 0] -= (body[:, 0].min() + body[:, 0].max()) * 0.5
+    verts[:, 2] -= np.median(body[:, 2])
+
+    joints = skel["joints"]
+    jpos = lambda j: verts[joints[j]].mean(axis=0)
+
+    # Cuello largo: estira todo lo que queda por encima de la base del cuello.
+    neck_lo, neck_hi = jpos("neck01____head")[1], jpos("neck03____tail")[1]
+    if cfg["neck_stretch"]:
+        t = np.clip((verts[:, 1] - neck_lo) / (neck_hi - neck_lo), 0.0, 1.0)
+        t = t * t * (3 - 2 * t)
+        verts[:, 1] += t * cfg["neck_stretch"]
+
+    # Estatura exacta.
+    top = verts[body_ids][:, 1].max()
+    verts *= cfg["height"] / (top + (0.012 if not cfg["mannequin"] else 0.0))
+
+    # Pesos agrupados en el esqueleto simplificado.
+    owner = {}
+    for kept, _, _, _, absorbs in SKELETON:
+        for b in absorbs:
+            owner[b] = kept
+    def kept_of(bone):
+        while bone not in owner:
+            bone = skel["bones"][bone]["parent"]
+        return owner[bone]
+    nv = len(verts)
+    bone_names = [b[0] for b in SKELETON]
+    W = np.zeros((nv, len(bone_names)))
+    for bone, lst in weights_src.items():
+        k = bone_names.index(kept_of(bone))
+        for vi, w in lst:
+            W[vi, k] += w
+
+    # Solo la malla del cuerpo (y los ojos, que se añaden después).
+    used = sorted({i for g, f in faces if g == "body" for i in f})
+    remap = {old: new for new, old in enumerate(used)}
+    V = verts[used].copy()
+    Wb = W[used]
+    F = [[remap[i] for i in f] for g, f in faces if g == "body"]
+
+    # Zona dominante de cada vértice.
+    zone_w = {}
+    for k, b in enumerate(bone_names):
+        z = ZONE_OF_BONE[b]
+        zone_w[z] = zone_w.get(z, 0) + Wb[:, k]
+    zones = list(zone_w)
+    zone_idx = np.argmax(np.stack([zone_w[z] for z in zones], axis=1), axis=1)
+    vzone = np.array(zones)[zone_idx]
+
+    # Normales por vértice.
+    N = np.zeros_like(V)
+    for f in F:
+        p = V[f]
+        n = np.cross(p[1] - p[0], p[2] - p[0])
+        if len(f) == 4:
+            n += np.cross(p[2] - p[0], p[3] - p[0])
+        N[f] += n
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
+
+    # Vecinos (para suavizar).
+    nbrs = [set() for _ in range(len(V))]
+    for f in F:
+        for a in range(len(f)):
+            nbrs[f[a]].add(f[a - 1])
+            nbrs[f[a]].add(f[(a + 1) % len(f)])
+    nbrs = [list(s) for s in nbrs]
+
+    def smooth_field(values, iters):
+        for _ in range(iters):
+            values = np.array([values[n].mean(axis=0) if n else values[i] for i, n in enumerate(nbrs)])
+        return values
+
+    eye_l, eye_r = jpos("eye.L____head"), jpos("eye.R____head")
+    head_c = (eye_l + eye_r) * 0.5
+    eye_y = head_c[1]
+    pelvis_y = (jpos("upperleg01.L____head")[1] + jpos("upperleg01.R____head")[1]) * 0.5
+    collar_y = jpos("neck01____head")[1] + 0.018 + (cfg["neck_stretch"] * 0.25)
+
+    # Materiales por vértice.
+    mat_of = np.array(["skin"] * len(V), dtype=object)
+    if not cfg["mannequin"]:
+        for i, (p, z) in enumerate(zip(V, vzone)):
+            if z in ("torso", "arm"):
+                mat_of[i] = "suit"
+            elif z == "hips":
+                mat_of[i] = "suit" if p[1] > pelvis_y - 0.11 else "trousers"
+            elif z == "leg":
+                # La chaqueta también cubre lo alto de los muslos (y la cadera por detrás).
+                mat_of[i] = "suit" if p[1] > pelvis_y - 0.11 and abs(p[0]) > 0.035 else "trousers"
+            elif z == "foot":
+                mat_of[i] = "shoes"
+            elif z == "hand":
+                mat_of[i] = "gloves"
+            elif z == "neck":
+                mat_of[i] = "shirt" if p[1] < collar_y else "skin"
+        # La "V" de la camisa en el pecho (y la corbata del Inquilino).
+        v_bottom = collar_y - 0.24
+        chest_z = jpos("spine02____head")[2]
+        for i, p in enumerate(V):
+            if mat_of[i] == "suit" and v_bottom < p[1] < collar_y + 0.01 and N[i][2] > 0.25 and p[2] > chest_z:
+                half = 0.075 * (p[1] - v_bottom) / (collar_y - v_bottom)
+                if abs(p[0]) < half:
+                    mat_of[i] = "tie" if cfg["tie"] and abs(p[0]) < 0.014 and p[1] < collar_y - 0.01 else "shirt"
+        # Pelo: casquete peinado hacia atrás.
+        for i, p in enumerate(V):
+            if vzone[i] != "head":
+                continue
+            front = p[2] > head_c[2] + 0.03
+            back = p[2] < head_c[2] - 0.035
+            line = eye_y + (0.07 if front else (-0.005 if back else 0.035))
+            if p[1] > line:
+                mat_of[i] = "hair"
+
+    # Bordes limpios entre materiales: se suaviza cada zona y gana la mayor.
+    if not cfg["mannequin"]:
+        kinds = sorted(set(mat_of.tolist()))
+        ind = np.stack([(mat_of == k).astype(float) for k in kinds], axis=1)
+        ind = smooth_field(ind, 6)
+        mat_of = np.array(kinds, dtype=object)[np.argmax(ind, axis=1)]
+    print(name, {k: int((mat_of == k).sum()) for k in set(mat_of.tolist())})
+
+    # Zapatos: los pies se alisan (sin dedos).
+    if not cfg["mannequin"]:
+        feet = np.where(vzone == "foot")[0]
+        for _ in range(25):
+            newV = V.copy()
+            for i in feet:
+                if nbrs[i]:
+                    newV[i] = V[i] * 0.4 + V[nbrs[i]].mean(axis=0) * 0.6
+            V = newV
+
+    # Inflado de la ropa, suavizado para que no haya escalones.
+    offs = np.array([INFLATE[z] if not cfg["mannequin"] else 0.0 for z in vzone])
+    offs[mat_of == "hair"] = 0.007
+    offs[mat_of == "skin"] = 0.0
+    offs[mat_of == "shirt"] = np.maximum(offs[mat_of == "shirt"], 0.005)
+    if not cfg["mannequin"]:
+        # Faldón de la chaqueta: se separa de la cadera.
+        waist_y = pelvis_y + 0.1
+        skirt = (mat_of == "suit") & (V[:, 1] < waist_y)
+        offs[skirt] += 0.05 * np.clip((waist_y - V[skirt, 1]) / 0.21, 0, 1) ** 1.2
+        # Pantalón recto: la pierna se ensancha más donde es más estrecha (rodilla, tobillo).
+        legs = mat_of == "trousers"
+        knee_y = (jpos("lowerleg01.L____head")[1] + jpos("lowerleg01.R____head")[1]) * 0.5
+        below = np.clip((knee_y + 0.15 - V[:, 1]) / 0.45, 0, 1)
+        offs[legs] += 0.014 * below[legs]
+        # Hombreras.
+        sh = np.zeros(len(V))
+        for side in ("L", "R"):
+            c = jpos(f"shoulder01.{side}____tail")
+            d = np.linalg.norm(V - c, axis=1)
+            sh = np.maximum(sh, np.clip(1 - d / 0.09, 0, 1))
+        offs += 0.012 * sh * (mat_of == "suit")
+    offs = smooth_field(offs, 6)
+    V = V + N * offs[:, None]
+
+    # Residentes: cara sin rasgos (se alisa la parte delantera de la cabeza).
+    if cfg["mannequin"]:
+        face = np.where((vzone == "head") & (V[:, 2] > head_c[2] - 0.02) & (V[:, 1] < eye_y + 0.06))[0]
+        face_set = set(face.tolist())
+        for _ in range(60):
+            newV = V.copy()
+            for i in face:
+                n = nbrs[i]
+                if n:
+                    newV[i] = V[i] * 0.3 + V[n].mean(axis=0) * 0.7
+            V = newV
+
+    # Colores de vértice (detalles de la cara).
+    C = np.ones((len(V), 3))
+    if not cfg["mannequin"]:
+        oris = np.zeros(len(V))
+        for b, lst in weights_src.items():
+            if b.startswith("oris"):
+                for vi, w in lst:
+                    if vi in remap:
+                        oris[remap[vi]] += w
+        lips = np.clip(oris * 1.6, 0, 1)
+        C = C * (1 - lips[:, None] * 0.25) + lips[:, None] * np.array([0.95, 0.72, 0.7]) * 0.25
+        for eye in (eye_l, eye_r):
+            d = V - eye
+            front = V[:, 2] > eye[2] - 0.01
+            brow = front & (d[:, 1] > 0.013) & (d[:, 1] < 0.024) & (np.abs(d[:, 0]) < 0.024)
+            fall = np.clip(1 - np.abs(d[:, 0]) / 0.026, 0, 1)
+            k = (brow * fall)[:, None]
+            C = C * (1 - k * 0.85) + k * 0.85 * np.array(cfg["brows"]) / np.array(cfg["skin"])
+            under = front & (d[:, 1] < -0.007) & (d[:, 1] > -0.022) & (np.abs(d[:, 0]) < 0.017)
+            C[under] *= 1 - cfg["dark_circles"] * 0.25
+        chest_z = jpos("spine02____head")[2]
+        # Línea del bajo de la chaqueta (sombra donde acaba la tela).
+        jacket_bottom = pelvis_y - 0.11
+        hem = (mat_of == "suit") & (V[:, 1] < jacket_bottom + 0.012)
+        C[hem] *= 0.45
+        # Solapas: un trazo oscuro a lo largo de los bordes de la "V".
+        v_bottom = collar_y - 0.24
+        for i, p in enumerate(V):
+            if mat_of[i] in ("suit", "shirt") and v_bottom - 0.02 < p[1] < collar_y and p[2] > chest_z and N[i][2] > 0.2:
+                half = 0.075 * max(0.0, (p[1] - v_bottom)) / (collar_y - v_bottom)
+                edge = abs(abs(p[0]) - half)
+                if mat_of[i] == "suit" and edge < 0.007:
+                    C[i] *= 0.4
+                # Botones de la chaqueta bajo la "V".
+                if mat_of[i] == "suit" and abs(p[0]) < 0.008 and any(abs(p[1] - (v_bottom - k * 0.07)) < 0.007 for k in (1, 2)):
+                    C[i] *= 0.25
+        # Sonrisa congelada del Inquilino: comisuras hacia arriba y hacia fuera.
+        if cfg["smile"]:
+            mouth = V[np.argmax(oris)] if oris.max() > 0 else head_c - np.array([0, 0.07, -0.08])
+            for i in np.where(oris > 0.15)[0]:
+                dx = V[i][0] - mouth[0]
+                V[i][1] += 0.004 * cfg["smile"] * min(1.0, (abs(dx) / 0.025) ** 2)
+                V[i][0] += 0.0015 * cfg["smile"] * np.sign(dx)
+
+    mann = cfg["mannequin"]
+    palette = {
+        "skin": (cfg["skin"], 0.75 if mann else 0.55, 0.0),
+        "suit": (cfg["suit"] or cfg["skin"], 0.72, 0.0),
+        "trousers": (cfg["suit"] or cfg["skin"], 0.72, 0.0),
+        "shirt": (cfg["shirt"] or cfg["skin"], 0.65, 0.0),
+        "tie": (cfg["tie"] or cfg["skin"], 0.5, 0.0),
+        "gloves": (cfg["gloves"] or cfg["skin"], 0.8, 0.0),
+        "shoes": (cfg["shoes"] or cfg["skin"], 0.18, 0.0),
+        "hair": (cfg["hair"] or cfg["skin"], 0.32, 0.0),
+        "eyes": ((1.0, 1.0, 1.0), 0.08, 0.0),
+        "keys": ((0.72, 0.58, 0.3), 0.3, 1.0),
+    }
+    PALETTE_OF = lambda m: palette[m]
+
+    # ------------------------------------------------------------------ Blender
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    to_b = lambda p: Vector((p[0], -p[2], p[1]))  # Y-arriba (MakeHuman/glTF) -> Z-arriba (Blender)
+
+    mesh = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bverts = [bm.verts.new(to_b(p)) for p in V]
+    bm.verts.ensure_lookup_table()
+    names_mat = ["skin", "suit", "trousers", "shirt", "tie", "gloves", "shoes", "hair", "eyes", "keys"]
+    for f in F:
+        try:
+            face = bm.faces.new([bverts[i] for i in f])
+        except ValueError:
+            continue
+        counts = {}
+        for i in f:
+            counts[mat_of[i]] = counts.get(mat_of[i], 0) + 1
+        face.material_index = names_mat.index(max(counts, key=counts.get))
+        face.smooth = True
+    col_layer = bm.loops.layers.float_color.new("Col")
+    def albedo(mname):
+        return np.array(PALETTE_OF(mname)[0])
+    for face in bm.faces:
+        base = albedo(names_mat[face.material_index])
+        for loop in face.loops:
+            c = C[loop.vert.index] * base
+            loop[col_layer] = (*np.clip(c, 0, 1.0).tolist(), 1.0)
+
+    extra_groups = []  # (vértices nuevos, hueso)
+    # Ojos: esferas con iris y pupila pintados.
+    if not cfg["mannequin"]:
+        for eye in (eye_l, eye_r):
+            r = 0.0122
+            c = to_b(eye + np.array([0, 0, -0.002]))
+            ret = bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=14, radius=r)
+            ev = ret["verts"]
+            for v in ev:
+                v.co += c
+            efaces = {f for v in ev for f in v.link_faces}
+            for f in efaces:
+                f.material_index = names_mat.index("eyes")
+                f.smooth = True
+                for loop in f.loops:
+                    d = (loop.vert.co - c).normalized()
+                    ang = math.acos(max(-1.0, min(1.0, -d.y)))  # 0 = mirando al frente (-Y en Blender)
+                    if ang < 0.2:
+                        col = (0.01, 0.01, 0.01)
+                    elif ang < 0.42:
+                        col = cfg["iris"]
+                    else:
+                        col = (0.8, 0.78, 0.74)
+                    loop[col_layer] = (*col, 1.0)
+            extra_groups.append((ev, "head"))
+
+    # Aro de llaves en la cadera derecha del Inquilino.
+    if cfg["keys"]:
+        hip = to_b(np.array([-0.19 * cfg["height"] / 2.0, pelvis_y - 0.02, 0.06]))
+        ret = bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=0.028, radius2=0.028, depth=0.004)
+        kv = list(ret["verts"])
+        for v in ret["verts"]:
+            v.co = Vector((v.co.x, v.co.z, v.co.y)) + hip
+        for k in range(5):
+            ret = bmesh.ops.create_cube(bm, size=1.0)
+            a = -0.9 + k * 0.4
+            for v in ret["verts"]:
+                v.co = Vector((v.co.x * 0.008, v.co.y * 0.003, v.co.z * 0.06))
+                v.co.rotate(Euler((0, a, 0)))
+                v.co += hip + Vector((math.sin(a) * 0.035, -0.002, -math.cos(a) * 0.035 - 0.02))
+            kv += list(ret["verts"])
+        for v in kv:
+            for f in v.link_faces:
+                f.material_index = names_mat.index("keys")
+                for loop in f.loops:
+                    loop[col_layer] = (0.72, 0.58, 0.3, 1)
+        extra_groups.append((kv, "pelvis.R"))
+
+    bm.verts.index_update()
+    extra_groups = [([v.index for v in vlist], bone) for vlist, bone in extra_groups]
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+
+    def material(mname, color, rough=0.6, metal=0.0):
+        m = bpy.data.materials.new(mname)
+        m.use_nodes = True
+        bsdf = m.node_tree.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+        bsdf.inputs["Roughness"].default_value = rough
+        bsdf.inputs["Metallic"].default_value = metal
+        # El color real va en los vértices (COLOR_0): el material lo toma de ahí.
+        attr = m.node_tree.nodes.new("ShaderNodeVertexColor")
+        attr.layer_name = "Col"
+        m.node_tree.links.new(attr.outputs["Color"], bsdf.inputs["Base Color"])
+        return m
+
+    for mname in names_mat:
+        color, rough, metal = palette[mname]
+        obj.data.materials.append(material(f"{name}_{mname}", color, rough, metal))
+
+    # Esqueleto.
+    arm_data = bpy.data.armatures.new(name + "_rig")
+    rig = bpy.data.objects.new(name + "_rig", arm_data)
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    # Las articulaciones se recalculan con el cuerpo ya deformado (cuello largo, estatura).
+    scale = cfg["height"] / (verts[body_ids][:, 1].max() + 1e-9)
+    def joint(j):
+        idx = [remap[i] for i in joints[j] if i in remap]
+        if idx:
+            return V[idx].mean(axis=0)
+        return verts[joints[j]].mean(axis=0)
+    for bname, h, t, parent, _ in SKELETON:
+        eb = arm_data.edit_bones.new(bname)
+        eb.head = to_b(joint(h))
+        eb.tail = to_b(joint(t))
+        if (eb.tail - eb.head).length < 1e-4:
+            eb.tail = eb.head + Vector((0, 0, 0.05))
+        if parent:
+            eb.parent = arm_data.edit_bones[parent]
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Grupos de vértices con los pesos.
+    for k, bname in enumerate(bone_names):
+        g = obj.vertex_groups.new(name=bname)
+        nz = np.where(Wb[:, k] > 0.001)[0]
+        for i in nz:
+            g.add([int(i)], float(Wb[i, k]), "REPLACE")
+    for vlist, bname in extra_groups:
+        g = obj.vertex_groups[bname]
+        g.add(vlist, 1.0, "REPLACE")
+
+    # Menos polígonos para el móvil (conserva pesos y colores).
+    dec = obj.modifiers.new("menos", "DECIMATE")
+    dec.ratio = 0.5
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.modifier_apply(modifier="menos")
+    # Como mucho 4 huesos por vértice (lo que admite el motor).
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.ops.object.vertex_group_limit_total(limit=4)
+    bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+
+    # El exportador usa la capa de color "activa para render".
+    attrs = obj.data.color_attributes
+    if "Col" in attrs:
+        attrs.active_color = attrs["Col"]
+        attrs.render_color_index = attrs.find("Col")
+    print("COLORES", [(a.name, a.domain, a.data_type) for a in attrs])
+
+    obj.parent = rig
+    mod = obj.modifiers.new("rig", "ARMATURE")
+    mod.object = rig
+
+    os.makedirs(OUT, exist_ok=True)
+    bpy.ops.object.select_all(action="SELECT")
+    path = os.path.join(OUT, f"{name}.glb")
+    bpy.ops.export_scene.gltf(
+        filepath=path,
+        export_format="GLB",
+        use_selection=True,
+        export_skins=True,
+        export_animations=False,
+        export_texcoords=False,
+        export_normals=True,
+        export_colors=True,
+        export_yup=True,
+    )
+    tris = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+    print(f"PERSONAJE {name}: {len(obj.data.vertices)} vértices, {tris} triángulos, {os.path.getsize(path) // 1024} KB")
+
+
+for character, config in CHARACTERS.items():
+    if len(ARGS) > 2 and character not in ARGS[2:]:
+        continue
+    build(character, config)
