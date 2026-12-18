@@ -26,6 +26,7 @@ Cada decisión tomada queda aquí con su fecha. Si algo cambia, se tacha y se a�
 | 2026-12-18 | Estilo de combate | **Pesado y táctico** (survival horror): pocas balas, recarga bala a bala, golpes con peso | Por defecto, se puede cambiar. Ver `07-prototipo.md` |
 | 2026-12-18 | Vida | **La Lucidez es la vida**; a cero, Adrián se desploma y despierta en el último punto de control | |
 | 2026-12-18 | Primer poder | **Detener el tiempo** con el reloj (gasta Lucidez) | Adrián nunca suelta el reloj: las armas van en la mano izquierda |
+| 2026-12-18 | Android | **APK nativo** compilado en GitHub Actions, con **OpenGL ES** (no Vulkan) y escena a 480 px de alto | El Vulkan del teléfono de prueba se cerraba en `wgpu-hal/vulkan/descriptor.rs` |
 | 2026-12-18 | Cámara | Sensibilidad más baja y **recolocación automática** detrás de Adrián al caminar | Petición del usuario |
 
 ## Preguntas abiertas que surgen del combate completo

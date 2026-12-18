@@ -99,10 +99,14 @@ pub fn run() {
         .insert_resource(quality);
     // El origen `datos://` (modelos que se cargan aparte) va antes que el motor.
     carga::register_source(&mut app);
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(window(resolution)),
-            ..default()
-        }))
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(window(resolution)),
+                ..default()
+            })
+            .set(render_plugin()),
+    )
         .add_plugins(PhysicsPlugins::default())
         .init_state::<GameState>()
         .add_plugins((
@@ -133,13 +137,28 @@ pub fn run() {
     app.run();
 }
 
+/// Motor gráfico. En Android se usa OpenGL ES: algunos controladores Vulkan de
+/// móvil fallan al reservar recursos (el juego se cerraba con «entered
+/// unreachable code» en `wgpu-hal/src/vulkan/descriptor.rs`).
+fn render_plugin() -> bevy::render::RenderPlugin {
+    let mut settings = bevy::render::settings::WgpuSettings::default();
+    if cfg!(target_os = "android") {
+        settings.backends = Some(bevy::render::settings::Backends::GL);
+    }
+    bevy::render::RenderPlugin {
+        render_creation: settings.into(),
+        ..default()
+    }
+}
+
 fn window(resolution: (u32, u32)) -> Window {
     let title = "Game-dream · Capítulo 1: La casa que respira (prototipo)".to_string();
     if cfg!(target_os = "android") {
         // En Android: pantalla completa, en horizontal (lo fija el manifiesto).
+        // Fifo (vsync) es el único modo que OpenGL ES ofrece siempre.
         Window {
             title,
-            present_mode: PresentMode::AutoVsync,
+            present_mode: PresentMode::Fifo,
             ..default()
         }
     } else if cfg!(target_arch = "wasm32") {
