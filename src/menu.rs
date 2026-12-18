@@ -539,6 +539,8 @@ fn stage_menu_actor(mut players: Query<(&mut Transform, &mut Motor), With<Player
         let to_cam = (MENU_CAMERA - MENU_ACTOR).with_y(0.0).normalize_or_zero();
         tf.rotation = Quat::from_rotation_y(f32::atan2(-to_cam.x, -to_cam.z) + 0.35);
         motor.velocity = Vec3::ZERO;
+        // En el menú no hay física: que la animación sepa que está de pie en el suelo.
+        motor.grounded = true;
     }
 }
 

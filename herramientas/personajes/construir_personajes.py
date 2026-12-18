@@ -125,6 +125,45 @@ def apply_target(verts, target, weight):
         verts[i] += np.array(d) * weight
 
 
+def rotate_about(points, origin, axis, angle):
+    """Rota puntos alrededor de un eje que pasa por `origin` (fórmula de Rodrigues)."""
+    k = axis / (np.linalg.norm(axis) + 1e-12)
+    p = points - origin
+    cos, sin = math.cos(angle), math.sin(angle)
+    return origin + p * cos + np.cross(k, p) * sin + np.outer(p @ k, k) * (1 - cos)
+
+
+def curl_fingers(verts, skel, weights_src):
+    joints = skel["joints"]
+    jp = lambda j: verts[joints[j]].mean(axis=0)
+    for side in ("L", "R"):
+        for finger in range(1, 6):
+            angles = (0.12, 0.18, 0.12) if finger == 1 else (0.32, 0.42, 0.3)
+            for seg in range(1, 4):
+                bone = f"finger{finger}-{seg}.{side}"
+                if bone not in skel["bones"]:
+                    continue
+                head, tail = jp(skel["bones"][bone]["head"]), jp(skel["bones"][bone]["tail"])
+                # Vértices de este segmento y de los siguientes (se mueven juntos).
+                amount = {}
+                for later in range(seg, 4):
+                    for vi, w in weights_src.get(f"finger{finger}-{later}.{side}", []):
+                        amount[vi] = min(1.0, amount.get(vi, 0.0) + (w if later == seg else 1.0))
+                if not amount:
+                    continue
+                idx = np.array(list(amount))
+                wts = np.array([amount[i] for i in idx])
+                # Eje de flexión: perpendicular al dedo y a la "anchura" de la mano;
+                # el signo se elige para que la yema baje (hacia la palma en la pose en A).
+                across = jp(f"finger2-1.{side}____head") - jp(f"finger5-1.{side}____head")
+                axis = np.cross(tail - head, across)
+                tip = tail
+                if rotate_about(tip[None], head, axis, 0.3)[0][1] > tip[1]:
+                    axis = -axis
+                for i, w in zip(idx, wts):
+                    verts[i] = rotate_about(verts[i][None], head, axis, angles[seg - 1] * w)[0]
+
+
 # ---------------------------------------------------------------------------
 # Construcción
 # ---------------------------------------------------------------------------
@@ -161,6 +200,9 @@ def build(name, cfg):
     # Estatura exacta.
     top = verts[body_ids][:, 1].max()
     verts *= cfg["height"] / (top + (0.012 if not cfg["mannequin"] else 0.0))
+
+    # Manos relajadas: los dedos se curvan un poco hacia la palma (no abiertos como en la pose de modelado).
+    curl_fingers(verts, skel, weights_src)
 
     # Pesos agrupados en el esqueleto simplificado.
     owner = {}
@@ -259,12 +301,14 @@ def build(name, cfg):
             if p[1] > line:
                 mat_of[i] = "hair"
 
-    # Bordes limpios entre materiales: se suaviza cada zona y gana la mayor.
+    # Bordes limpios entre materiales: cada zona se suaviza; el material lo decide la
+    # mayor, y el color de cada vértice es la mezcla (transiciones suaves, sin dientes).
+    kinds = sorted(set(mat_of.tolist()))
+    ind = np.stack([(mat_of == k).astype(float) for k in kinds], axis=1)
     if not cfg["mannequin"]:
-        kinds = sorted(set(mat_of.tolist()))
-        ind = np.stack([(mat_of == k).astype(float) for k in kinds], axis=1)
-        ind = smooth_field(ind, 6)
+        ind = smooth_field(ind, 3)
         mat_of = np.array(kinds, dtype=object)[np.argmax(ind, axis=1)]
+    ind /= ind.sum(axis=1, keepdims=True) + 1e-9
     print(name, {k: int((mat_of == k).sum()) for k in set(mat_of.tolist())})
 
     # Zapatos: los pies se alisan (sin dedos).
@@ -299,7 +343,15 @@ def build(name, cfg):
             d = np.linalg.norm(V - c, axis=1)
             sh = np.maximum(sh, np.clip(1 - d / 0.09, 0, 1))
         offs += 0.012 * sh * (mat_of == "suit")
-    offs = smooth_field(offs, 6)
+        # Solapas: un reborde a lo largo de la "V".
+        v_bottom_ = collar_y - 0.24
+        chest_z_ = jpos("spine02____head")[2]
+        for i, p in enumerate(V):
+            if mat_of[i] == "suit" and v_bottom_ < p[1] < collar_y and p[2] > chest_z_ and N[i][2] > 0.2:
+                half = 0.075 * (p[1] - v_bottom_) / (collar_y - v_bottom_)
+                if abs(p[0]) - half < 0.02:
+                    offs[i] += 0.006
+    offs = smooth_field(offs, 5)
     V = V + N * offs[:, None]
 
     # Residentes: cara sin rasgos (se alisa la parte delantera de la cabeza).
@@ -314,7 +366,14 @@ def build(name, cfg):
                     newV[i] = V[i] * 0.3 + V[n].mean(axis=0) * 0.7
             V = newV
 
-    # Colores de vértice (detalles de la cara).
+    # Colores de vértice: albedo continuo (mezcla de zonas) x detalles.
+    mann = cfg["mannequin"]
+    zone_color = {
+        "skin": cfg["skin"], "suit": cfg["suit"] or cfg["skin"], "trousers": cfg["suit"] or cfg["skin"],
+        "shirt": cfg["shirt"] or cfg["skin"], "tie": cfg["tie"] or cfg["skin"], "gloves": cfg["gloves"] or cfg["skin"],
+        "shoes": cfg["shoes"] or cfg["skin"], "hair": cfg["hair"] or cfg["skin"],
+    }
+    A = ind @ np.array([zone_color[k] for k in kinds])
     C = np.ones((len(V), 3))
     if not cfg["mannequin"]:
         oris = np.zeros(len(V))
@@ -333,12 +392,22 @@ def build(name, cfg):
             k = (brow * fall)[:, None]
             C = C * (1 - k * 0.85) + k * 0.85 * np.array(cfg["brows"]) / np.array(cfg["skin"])
             under = front & (d[:, 1] < -0.007) & (d[:, 1] > -0.022) & (np.abs(d[:, 0]) < 0.017)
-            C[under] *= 1 - cfg["dark_circles"] * 0.25
+            C[under] *= 1 - cfg["dark_circles"] * 0.3
+            # Cuencas de los ojos y pómulos algo hundidos: más modelado en la cara.
+            r = np.linalg.norm(d[:, :2], axis=1)
+            socket = front & (r < 0.026)
+            C[socket] *= (0.82 + 0.18 * np.clip(r[socket] / 0.026, 0, 1))[:, None]
+            cheek = front & (d[:, 1] < -0.03) & (d[:, 1] > -0.055) & (np.abs(d[:, 0]) < 0.03) & (vzone == "head")
+            C[cheek] *= 0.9
         chest_z = jpos("spine02____head")[2]
         # Línea del bajo de la chaqueta (sombra donde acaba la tela).
         jacket_bottom = pelvis_y - 0.11
         hem = (mat_of == "suit") & (V[:, 1] < jacket_bottom + 0.012)
         C[hem] *= 0.45
+        # Abertura de la chaqueta: una línea por el centro, de la "V" al bajo.
+        opening = (mat_of == "suit") & (V[:, 2] > jpos("spine02____head")[2]) & (np.abs(V[:, 0]) < 0.005) \
+            & (V[:, 1] < collar_y - 0.24) & (N[:, 2] > 0.3)
+        C[opening] *= 0.5
         # Solapas: un trazo oscuro a lo largo de los bordes de la "V".
         v_bottom = collar_y - 0.24
         for i, p in enumerate(V):
@@ -350,6 +419,19 @@ def build(name, cfg):
                 # Botones de la chaqueta bajo la "V".
                 if mat_of[i] == "suit" and abs(p[0]) < 0.008 and any(abs(p[1] - (v_bottom - k * 0.07)) < 0.007 for k in (1, 2)):
                     C[i] *= 0.25
+        # "V" de la camisa y corbata con borde suave (función continua de la posición).
+        def smoothstep(a, b, x):
+            t = np.clip((x - a) / (b - a), 0, 1)
+            return t * t * (3 - 2 * t)
+        vb = collar_y - 0.24
+        front_chest = (V[:, 2] > chest_z) & (N[:, 2] > 0.15) & (vzone != "head")
+        half = 0.075 * np.clip((V[:, 1] - vb) / (collar_y - vb), 0, 1)
+        shirt_w = smoothstep(half + 0.0025, half - 0.0025, np.abs(V[:, 0])) * smoothstep(vb - 0.005, vb + 0.01, V[:, 1]) * front_chest
+        shirt_w *= ind[:, kinds.index("suit")] + (ind[:, kinds.index("shirt")] if "shirt" in kinds else 0)
+        A = A * (1 - shirt_w[:, None]) + shirt_w[:, None] * np.array(cfg["shirt"])
+        if cfg["tie"]:
+            tie_w = smoothstep(0.016, 0.011, np.abs(V[:, 0])) * smoothstep(vb, vb + 0.02, V[:, 1]) * smoothstep(collar_y + 0.005, collar_y - 0.015, V[:, 1]) * front_chest
+            A = A * (1 - tie_w[:, None]) + tie_w[:, None] * np.array(cfg["tie"])
         # Sonrisa congelada del Inquilino: comisuras hacia arriba y hacia fuera.
         if cfg["smile"]:
             mouth = V[np.argmax(oris)] if oris.max() > 0 else head_c - np.array([0, 0.07, -0.08])
@@ -358,7 +440,6 @@ def build(name, cfg):
                 V[i][1] += 0.004 * cfg["smile"] * min(1.0, (abs(dx) / 0.025) ** 2)
                 V[i][0] += 0.0015 * cfg["smile"] * np.sign(dx)
 
-    mann = cfg["mannequin"]
     palette = {
         "skin": (cfg["skin"], 0.75 if mann else 0.55, 0.0),
         "suit": (cfg["suit"] or cfg["skin"], 0.72, 0.0),
@@ -381,7 +462,12 @@ def build(name, cfg):
     bm = bmesh.new()
     bverts = [bm.verts.new(to_b(p)) for p in V]
     bm.verts.ensure_lookup_table()
+    bm.verts.index_update()  # sin esto, todos los vértices tienen índice -1 al pintar
     names_mat = ["skin", "suit", "trousers", "shirt", "tie", "gloves", "shoes", "hair", "eyes", "keys"]
+    # Clases de material: lo que cambia entre ellas es el brillo, no el color.
+    CLASS = {"skin": "skin", "suit": "fabric", "trousers": "fabric", "shirt": "fabric", "tie": "fabric",
+             "gloves": "fabric", "shoes": "shoes", "hair": "hair", "eyes": "eyes", "keys": "keys"}
+    classes = ["skin", "fabric", "shoes", "hair", "eyes", "keys"]
     for f in F:
         try:
             face = bm.faces.new([bverts[i] for i in f])
@@ -390,37 +476,34 @@ def build(name, cfg):
         counts = {}
         for i in f:
             counts[mat_of[i]] = counts.get(mat_of[i], 0) + 1
-        face.material_index = names_mat.index(max(counts, key=counts.get))
+        face.material_index = classes.index(CLASS[max(counts, key=counts.get)])
         face.smooth = True
     col_layer = bm.loops.layers.float_color.new("Col")
-    def albedo(mname):
-        return np.array(PALETTE_OF(mname)[0])
     for face in bm.faces:
-        base = albedo(names_mat[face.material_index])
         for loop in face.loops:
-            c = C[loop.vert.index] * base
+            c = C[loop.vert.index] * A[loop.vert.index]
             loop[col_layer] = (*np.clip(c, 0, 1.0).tolist(), 1.0)
 
     extra_groups = []  # (vértices nuevos, hueso)
     # Ojos: esferas con iris y pupila pintados.
     if not cfg["mannequin"]:
         for eye in (eye_l, eye_r):
-            r = 0.0122
-            c = to_b(eye + np.array([0, 0, -0.002]))
+            r = 0.0124
+            c = to_b(eye + np.array([0, 0, 0.0015]))
             ret = bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=14, radius=r)
             ev = ret["verts"]
             for v in ev:
                 v.co += c
             efaces = {f for v in ev for f in v.link_faces}
             for f in efaces:
-                f.material_index = names_mat.index("eyes")
+                f.material_index = classes.index("eyes")
                 f.smooth = True
                 for loop in f.loops:
                     d = (loop.vert.co - c).normalized()
                     ang = math.acos(max(-1.0, min(1.0, -d.y)))  # 0 = mirando al frente (-Y en Blender)
                     if ang < 0.2:
                         col = (0.01, 0.01, 0.01)
-                    elif ang < 0.42:
+                    elif ang < 0.5:
                         col = cfg["iris"]
                     else:
                         col = (0.8, 0.78, 0.74)
@@ -444,7 +527,7 @@ def build(name, cfg):
             kv += list(ret["verts"])
         for v in kv:
             for f in v.link_faces:
-                f.material_index = names_mat.index("keys")
+                f.material_index = classes.index("keys")
                 for loop in f.loops:
                     loop[col_layer] = (0.72, 0.58, 0.3, 1)
         extra_groups.append((kv, "pelvis.R"))
@@ -469,9 +552,10 @@ def build(name, cfg):
         m.node_tree.links.new(attr.outputs["Color"], bsdf.inputs["Base Color"])
         return m
 
-    for mname in names_mat:
-        color, rough, metal = palette[mname]
-        obj.data.materials.append(material(f"{name}_{mname}", color, rough, metal))
+    class_rough = {"skin": 0.75 if mann else 0.5, "fabric": 0.72, "shoes": 0.18, "hair": 0.32, "eyes": 0.06, "keys": 0.3}
+    for cname in classes:
+        metal = 1.0 if cname == "keys" else 0.0
+        obj.data.materials.append(material(f"{name}_{cname}", (1.0, 1.0, 1.0), class_rough[cname], metal))
 
     # Esqueleto.
     arm_data = bpy.data.armatures.new(name + "_rig")
@@ -507,10 +591,18 @@ def build(name, cfg):
         g.add(vlist, 1.0, "REPLACE")
 
     # Menos polígonos para el móvil (conserva pesos y colores).
+    keep = obj.vertex_groups.new(name="detalle")
+    detail_idx = [i for i in range(len(V)) if vzone[i] in ("head", "neck", "hand") or V[i][1] > collar_y - 0.3]
+    keep.add(detail_idx, 1.0, "REPLACE")
     dec = obj.modifiers.new("menos", "DECIMATE")
-    dec.ratio = 0.5
+    # La zona protegida es ~la mitad de la malla: 0,72 en total deja el resto al ~45 %.
+    dec.ratio = 0.72
+    dec.vertex_group = "detalle"
+    dec.invert_vertex_group = True
+    dec.vertex_group_factor = 1.0
     bpy.context.view_layer.objects.active = obj
     bpy.ops.object.modifier_apply(modifier="menos")
+    obj.vertex_groups.remove(obj.vertex_groups["detalle"])
     # Como mucho 4 huesos por vértice (lo que admite el motor).
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)

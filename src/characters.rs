@@ -54,6 +54,11 @@ pub struct Rig {
     pub animator: Animator,
     bones: Option<HashMap<&'static str, Bone>>,
     phase: f32,
+    /// Rotación actual de cada hueso (se acerca suavemente a la de la pose).
+    current: HashMap<&'static str, Quat>,
+    lift: f32,
+    /// Tiempo quieto (para el tic de tocarse el reloj).
+    idle: f32,
 }
 
 impl Rig {
@@ -62,6 +67,9 @@ impl Rig {
             animator,
             bones: None,
             phase: 0.0,
+            current: HashMap::new(),
+            lift: 0.0,
+            idle: 0.0,
         }
     }
 }
@@ -236,46 +244,81 @@ fn arms_down(p: &mut Pose, bones: &HashMap<&'static str, Bone>, spread: f32) {
     p.add("upperarm.R", aim(bones, "upperarm.R", Vec3::new(-spread, -1.0, -0.02)));
 }
 
-fn pose_player(bones: &HashMap<&'static str, Bone>, motor: &Motor, lucidity: &Lucidity, phase: f32, t: f32) -> Pose {
+fn pose_player(bones: &HashMap<&'static str, Bone>, motor: &Motor, lucidity: &Lucidity, phase: f32, t: f32, idle: f32) -> Pose {
     let mut p = Pose::default();
     let speed = Vec2::new(motor.velocity.x, motor.velocity.z).length();
     let walk = (speed / 2.1).min(1.0);
     let run = ((speed - 2.1) / 2.3).clamp(0.0, 1.0);
     let c = motor.crouch;
+    let air = if motor.grounded { 0.0 } else { 1.0 };
+    let still = 1.0 - walk.max(c);
 
     // Primero se fija la postura de reposo (brazos abajo) y luego se suman los gestos.
     arms_down(&mut p, bones, 0.1);
+    let down_l = aim(bones, "upperarm.L", Vec3::new(0.1, -1.0, -0.02));
+    let down_r = aim(bones, "upperarm.R", Vec3::new(-0.1, -1.0, -0.02));
 
-    // Piernas: zancada.
-    let leg_amp = 0.42 * walk + 0.32 * run;
-    let knee_amp = 0.55 * walk + 0.65 * run;
+    // Piernas: zancada; en el aire, recogidas.
+    let leg_amp = (0.42 * walk + 0.32 * run) * (1.0 - air);
+    let knee_amp = (0.55 * walk + 0.65 * run) * (1.0 - air);
     for (side, ph) in [("L", phase), ("R", phase + PI)] {
         let swing = -leg_amp * ph.sin();
         let knee = knee_amp * ph.cos().max(0.0);
-        p.add(if side == "L" { "upperleg.L" } else { "upperleg.R" }, rot_x(swing - 0.9 * c));
-        p.add(if side == "L" { "lowerleg.L" } else { "lowerleg.R" }, rot_x(knee + 1.7 * c));
-        p.add(if side == "L" { "foot.L" } else { "foot.R" }, rot_x(-0.8 * c));
+        // El pie acompaña: talón al apoyar, punta al despegar.
+        let foot = 0.25 * walk * (ph + 0.6).sin() * (1.0 - air);
+        let (thigh, shin, ankle) = match side {
+            "L" => ("upperleg.L", "lowerleg.L", "foot.L"),
+            _ => ("upperleg.R", "lowerleg.R", "foot.R"),
+        };
+        p.add(thigh, rot_x(swing - 0.9 * c - 0.35 * air));
+        p.add(shin, rot_x(knee + 1.7 * c + 0.6 * air));
+        p.add(ankle, rot_x(-0.8 * c + foot - 0.2 * air));
     }
-    // Brazos: balanceo contenido (Adrián camina rígido) y codos algo doblados.
+    // Cadera y hombros giran en sentidos opuestos al andar; la cabeza se mantiene estable.
+    let twist = 0.07 * walk * phase.sin() + 0.05 * run * phase.sin();
+    p.add("spine05", Quat::from_rotation_y(twist) * Quat::from_rotation_z(0.03 * walk * phase.cos()));
+    p.add("spine01", Quat::from_rotation_y(-1.6 * twist));
+    p.add("head", Quat::from_rotation_y(0.6 * twist));
+    // Reposo: un leve balanceo del peso, muy contenido.
+    p.add("spine05", Quat::from_rotation_z(0.012 * still * (t * 0.35).sin()));
+
+    // Brazos: balanceo contenido (Adrián camina rígido), algo retrasado respecto a las piernas.
+    let arm_ph = phase - 0.35;
     let arm_amp = 0.16 * walk + 0.45 * run;
-    p.add("upperarm.L", rot_x(arm_amp * phase.sin()));
-    p.add("lowerarm.L", rot_x(-0.12 - 0.6 * run));
-    let mut right_arm = rot_x(-arm_amp * phase.sin());
-    let mut right_fore = rot_x(-0.12 - 0.6 * run);
+    let mut left_arm = rot_x(arm_amp * arm_ph.sin() - 0.3 * air) * Quat::from_rotation_z(0.25 * air);
+    let mut left_fore = rot_x(-0.12 - 0.6 * run - 0.3 * air);
+    let mut right_arm = rot_x(-arm_amp * arm_ph.sin() - 0.3 * air) * Quat::from_rotation_z(-0.25 * air);
+    let mut right_fore = rot_x(-0.12 - 0.6 * run - 0.3 * air);
+
+    // Tic obsesivo: quieto, cada nueve segundos se lleva la mano al reloj un momento.
+    let tic = if motor.ritual_time <= 0.0 && !lucidity.focusing && idle > 3.0 {
+        let k = (idle % 9.0) / 1.8;
+        if k < 1.0 { (k * PI).sin().powf(0.6) } else { 0.0 }
+    } else {
+        0.0
+    } * still;
+    if tic > 0.0 {
+        let to_watch = aim(bones, "upperarm.R", Vec3::new(0.05, -0.8, 0.45)) * down_r.inverse();
+        right_arm = Quat::IDENTITY.slerp(to_watch, tic) * right_arm;
+        right_fore = right_fore * rot_x(-1.2 * tic);
+        p.add("head", rot_x(0.25 * tic));
+    }
     // Lente: el reloj en alto, a la altura del pecho, mirando al frente.
     if lucidity.focusing {
-        right_arm = aim(bones, "upperarm.R", Vec3::new(-0.25, -0.35, 1.0)) * aim(bones, "upperarm.R", Vec3::new(-0.1, -1.0, -0.02)).inverse();
+        right_arm = aim(bones, "upperarm.R", Vec3::new(-0.25, -0.35, 1.0)) * down_r.inverse();
         right_fore = rot_x(-1.1);
     }
     // Ritual: el reloj junto al pecho y un pequeño golpe en cada toque.
     if motor.ritual_time > 0.0 {
         let tap = ((motor.ritual_time / 0.55).fract() * PI).sin();
-        right_arm = aim(bones, "upperarm.R", Vec3::new(0.05, -0.75, 0.55)) * aim(bones, "upperarm.R", Vec3::new(-0.1, -1.0, -0.02)).inverse();
+        right_arm = aim(bones, "upperarm.R", Vec3::new(0.05, -0.75, 0.55)) * down_r.inverse();
         right_fore = rot_x(-1.5 + 0.15 * tap);
+        left_arm = aim(bones, "upperarm.L", Vec3::new(-0.35, -0.6, 0.6)) * down_l.inverse();
+        left_fore = rot_x(-1.2);
         p.add("head", rot_x(0.35));
-        p.add("upperarm.L", aim(bones, "upperarm.L", Vec3::new(-0.35, -0.6, 0.6)) * aim(bones, "upperarm.L", Vec3::new(0.1, -1.0, -0.02)).inverse());
-        p.add("lowerarm.L", rot_x(-1.2));
     }
+    p.add("upperarm.L", left_arm);
+    p.add("lowerarm.L", left_fore);
     p.add("upperarm.R", right_arm);
     p.add("lowerarm.R", right_fore);
 
@@ -284,7 +327,7 @@ fn pose_player(bones: &HashMap<&'static str, Bone>, motor: &Motor, lucidity: &Lu
     p.add("spine02", rot_x(breath + 0.12 * run + 0.35 * c));
     p.add("neck", rot_x(-0.04 * run - 0.15 * c));
     // Sube y baja con cada paso; al agacharse, baja la cadera.
-    p.lift = -0.025 * (walk + run) * (phase * 2.0).cos().abs() - 0.42 * c;
+    p.lift = -0.025 * (walk + run) * (phase * 2.0).cos().abs() * (1.0 - air) - 0.42 * c;
     p
 }
 
@@ -314,7 +357,7 @@ fn pose_tenant(bones: &HashMap<&'static str, Bone>, t: f32) -> Pose {
     arms_down(&mut p, bones, 0.06);
     // Mano derecha en alto, enderezando un cuadro; la izquierda pegada al cuerpo.
     p.add("upperarm.R", aim(bones, "upperarm.R", Vec3::new(-0.9, 0.35, 0.25)) * aim(bones, "upperarm.R", Vec3::new(-0.06, -1.0, -0.02)).inverse());
-    p.add("lowerarm.R", Quat::from_rotation_y(0.4) * rot_x(-0.5 + 0.04 * (t * 2.0).sin()));
+    p.add("lowerarm.R", Quat::from_rotation_y(0.4 + 0.12 * (t * 2.6).sin()) * rot_x(-0.5 + 0.1 * (t * 2.6).cos()));
     // Postura impecable; la cabeza, vuelta hacia ti.
     p.add("neck", Quat::from_rotation_y(-0.5));
     p.add("head", Quat::from_rotation_y(-0.35) * Quat::from_rotation_z(0.05));
@@ -338,17 +381,26 @@ fn animate_rigs(
                 let speed = Vec2::new(motor.velocity.x, motor.velocity.z).length();
                 // La fase avanza con la distancia recorrida (zancada de ~1,5 m).
                 rig.phase = (rig.phase + speed * dt * TAU / 1.5).rem_euclid(TAU);
-                let pose = pose_player(&bones, motor, &lucidity, rig.phase, t);
-                root_tf.translation.y = -HALF_HEIGHT + pose.lift;
+                rig.idle = if speed < 0.15 && motor.grounded { rig.idle + dt } else { 0.0 };
+                let pose = pose_player(&bones, motor, &lucidity, rig.phase, t, rig.idle);
+                rig.lift += (pose.lift - rig.lift) * (1.0 - (-12.0 * dt).exp());
+                root_tf.translation.y = -HALF_HEIGHT + rig.lift;
                 pose
             }
             // La semilla del Residente cambia cada vez que se mueve sin ser visto.
             Animator::Frozen { seed } => pose_frozen(&bones, seed),
             Animator::Tenant => pose_tenant(&bones, t),
         };
+        // Transiciones suaves: cada hueso se acerca a su rotación objetivo.
+        let k = 1.0 - (-14.0 * dt).exp();
         for b in BONES {
             let bone = bones[b];
-            let q = pose.rot.get(b).copied().unwrap_or(Quat::IDENTITY);
+            let target = pose.rot.get(b).copied().unwrap_or(Quat::IDENTITY);
+            let q = match rig.current.get(b) {
+                Some(cur) => cur.slerp(target, k),
+                None => target,
+            };
+            rig.current.insert(b, q);
             // Rotación aplicada en el espacio del modelo, convertida al espacio local del hueso.
             let local = bone.local * (bone.model.inverse() * q * bone.model);
             if let Ok(mut tf) = bone_tf.get_mut(bone.entity) {
