@@ -15,9 +15,9 @@ use bevy::{
 
 use crate::{
     GameState,
+    carga::Loading,
     hud::UiFonts,
     input::LookSettings,
-    level::PLAYER_SPAWN,
     player::{HALF_HEIGHT, Motor, Player},
     touch::TouchState,
 };
@@ -94,13 +94,28 @@ impl Plugin for MenuPlugin {
             Update,
             (
                 stage_menu_actor.run_if(in_state(GameState::Start)),
-                (rebuild_items, navigate, style_items, show_menu).chain(),
+                (follow_loading, rebuild_items, navigate, style_items, show_menu).chain(),
             )
                 .run_if(not(resource_exists::<crate::capture::CaptureConfig>)),
         )
         .add_systems(OnEnter(GameState::Paused), mark_dirty)
         .add_systems(OnEnter(GameState::Start), mark_dirty)
-        .add_systems(OnExit(GameState::Start), place_player_at_spawn);
+        ;
+    }
+}
+
+/// Rehace el menú mientras avanza la carga, y selecciona "Iniciar partida" al acabar.
+fn follow_loading(mut menu: ResMut<MenuState>, loading: Res<Loading>, mut shown: Local<Option<u32>>) {
+    if !loading.is_changed() {
+        return;
+    }
+    let percent = if loading.ready() { 100 } else { loading.percent() };
+    if *shown != Some(percent) {
+        *shown = Some(percent);
+        menu.dirty = true;
+        if loading.ready() && menu.screen == Screen::Main {
+            menu.selected = 0;
+        }
     }
 }
 
@@ -187,7 +202,13 @@ fn spawn_menu(mut commands: Commands, fonts: Res<UiFonts>) {
 }
 
 /// Qué opciones hay en cada pantalla.
-fn items_for(state: GameState, screen: Screen, look: &LookSettings, fullscreen: bool) -> Vec<(String, Action, bool)> {
+fn items_for(
+    state: GameState,
+    screen: Screen,
+    look: &LookSettings,
+    fullscreen: bool,
+    loading: &Loading,
+) -> Vec<(String, Action, bool)> {
     let web = cfg!(target_arch = "wasm32");
     let full = if fullscreen { "Salir de pantalla completa" } else { "Pantalla completa" };
     let mut items: Vec<(String, Action, bool)> = match (state, screen) {
@@ -208,7 +229,12 @@ fn items_for(state: GameState, screen: Screen, look: &LookSettings, fullscreen: 
             (full.into(), Action::Fullscreen, true),
         ],
         (_, Screen::Main) => vec![
-            ("Iniciar partida".into(), Action::Start, true),
+            if loading.ready() {
+                ("Iniciar partida".into(), Action::Start, true)
+            } else {
+                // Los modelos aún se están descargando (carga por partes).
+                (format!("Cargando la casa… {} %", loading.percent()), Action::Start, false)
+            },
             // Aún no hay partidas guardadas.
             ("Continuar".into(), Action::Continue, false),
             ("Ajustes".into(), Action::Settings, true),
@@ -223,9 +249,9 @@ fn items_for(state: GameState, screen: Screen, look: &LookSettings, fullscreen: 
 }
 
 fn sensitivity_name(mouse: f32) -> &'static str {
-    if mouse < 0.0017 {
+    if mouse < 0.0014 {
         "Baja"
-    } else if mouse > 0.0028 {
+    } else if mouse > 0.0021 {
         "Alta"
     } else {
         "Media"
@@ -238,14 +264,15 @@ fn texts_for(state: GameState, screen: Screen, touch: bool) -> (&'static str, &'
         (_, Screen::Controls) if touch || cfg!(target_arch = "wasm32") => (
             "CONTROLES",
             "Mitad izquierda: moverte · Mitad derecha: mirar.\n\
-             Ojo: Lente de percepción (mantener) · Reloj: ritual (mantener, quieto).\n\
-             Flechas: saltar y agacharte · Usar aparece cuando hay algo cerca.\n\
-             Con teclado: WASD, ratón, clic derecho (Lente), R (ritual), E (usar).",
+             Botón grande: golpear o disparar · Arriba: cambiar de arma.\n\
+             Ojo: Lente (mantener) · Reloj: ritual (mantener, quieto) · Reloj tachado: detener el tiempo.\n\
+             Flechas: saltar y agacharte · Usar aparece cuando hay algo cerca.",
         ),
         (_, Screen::Controls) => (
             "CONTROLES",
             "WASD: moverte · Ratón: mirar · Mayús: correr · Ctrl: agacharte · Espacio: saltar.\n\
-             Clic derecho (mantener): Lente de percepción · R (mantener): ritual del reloj.\n\
+             Clic izquierdo: golpear o disparar · Clic derecho: apuntar · R: recargar · Tab o 1-3: arma.\n\
+             X: detener el tiempo · Q (mantener): Lente · F (mantener): ritual del reloj.\n\
              E: usar · V: cambiar de hombro · Esc: pausa · H: ayuda en pantalla.",
         ),
         (GameState::Paused, _) => ("PAUSA", "La casa espera."),
@@ -261,6 +288,7 @@ fn rebuild_items(
     look: Res<LookSettings>,
     touch: Res<TouchState>,
     fonts: Res<UiFonts>,
+    loading: Res<Loading>,
     windows: Query<&Window, With<PrimaryWindow>>,
     lists: Query<(Entity, Option<&Children>), With<MenuList>>,
     mut title: Query<&mut Text, (With<MenuTitle>, Without<MenuTagline>)>,
@@ -272,7 +300,7 @@ fn rebuild_items(
     menu.dirty = false;
     let state = *state.get();
     let fullscreen = windows.single().is_ok_and(|w| !matches!(w.mode, WindowMode::Windowed));
-    let items = items_for(state, menu.screen, &look, fullscreen);
+    let items = items_for(state, menu.screen, &look, fullscreen, &loading);
     menu.selected = menu.selected.min(items.len().saturating_sub(1));
 
     let (t, tag) = texts_for(state, menu.screen, touch.active);
@@ -472,9 +500,9 @@ fn navigate(
         }
         Action::Sensitivity => {
             let (mouse, pad) = match sensitivity_name(look.mouse) {
-                "Baja" => (0.0022, 2.6),
-                "Media" => (0.0032, 3.4),
-                _ => (0.0014, 1.9),
+                "Baja" => (0.0017, 2.1),
+                "Media" => (0.0025, 2.9),
+                _ => (0.0012, 1.6),
             };
             look.mouse = mouse;
             look.gamepad = pad;
@@ -539,13 +567,8 @@ fn stage_menu_actor(mut players: Query<(&mut Transform, &mut Motor), With<Player
         let to_cam = (MENU_CAMERA - MENU_ACTOR).with_y(0.0).normalize_or_zero();
         tf.rotation = Quat::from_rotation_y(f32::atan2(-to_cam.x, -to_cam.z) + 0.35);
         motor.velocity = Vec3::ZERO;
+        // En el menú no hay física: que la animación sepa que está de pie en el suelo.
+        motor.grounded = true;
     }
 }
 
-fn place_player_at_spawn(mut players: Query<(&mut Transform, &mut Motor), With<Player>>) {
-    for (mut tf, mut motor) in &mut players {
-        tf.translation = PLAYER_SPAWN + Vec3::Y * (HALF_HEIGHT + 0.02);
-        tf.rotation = Quat::IDENTITY;
-        motor.velocity = Vec3::ZERO;
-    }
-}

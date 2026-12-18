@@ -66,13 +66,23 @@ struct StickBase;
 struct StickKnob;
 #[derive(Component)]
 struct RotateHint;
+#[derive(Component)]
+struct WeaponPanel;
+#[derive(Component)]
+struct WeaponName;
+#[derive(Component)]
+struct WeaponIcon;
+#[derive(Component)]
+struct Round(u32);
+#[derive(Component)]
+struct ReserveText;
+#[derive(Component)]
+struct AimReticle;
 
 /// Tipografías: Inter (por defecto, textos), Saira Condensed (rótulos y menús,
-/// fina y condensada) y Cormorant Garamond (detalles).
+/// fina y condensada).
 #[derive(Resource)]
 pub struct UiFonts {
-    #[allow(dead_code)]
-    pub serif: Handle<Font>,
     pub condensed: Handle<Font>,
     pub condensed_light: Handle<Font>,
 }
@@ -99,6 +109,7 @@ impl Plugin for HudPlugin {
                     update_fade,
                     toggle_help,
                     update_touch_ui,
+                    update_weapon_hud,
                     show_in_game,
                 ),
             );
@@ -111,11 +122,9 @@ fn load_assets(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, mut imag
     // Sustituye la fuente por defecto de Bevy (que no tiene tildes).
     let _ = fonts.insert(&Handle::<Font>::default(), inter);
     let mut load = |bytes: &[u8]| fonts.add(Font::from_bytes(bytes.to_vec()));
-    let serif = load(include_bytes!("../assets/fuentes/CormorantGaramond.ttf"));
     let condensed = load(include_bytes!("../assets/fuentes/SairaCondensed-Regular.ttf"));
     let condensed_light = load(include_bytes!("../assets/fuentes/SairaCondensed-Light.ttf"));
     commands.insert_resource(UiFonts {
-        serif,
         condensed,
         condensed_light,
     });
@@ -225,6 +234,94 @@ fn spawn_hud(mut commands: Commands, fonts: Res<UiFonts>, icons: Res<Icons>) {
             });
             row.spawn((Text::new("LUCIDEZ"), condensed(&fonts.condensed, 13.0), TextColor(ink(0.55)), shadow()));
         });
+
+    // --- Arma: nombre, icono y balas (debajo de la Lucidez) ----------------------
+    commands
+        .spawn((
+            WeaponPanel,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(30),
+                top: px(84),
+                column_gap: px(10),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Visibility::Hidden,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                WeaponIcon,
+                ImageNode {
+                    image: icons.get(Icon::Club),
+                    color: ink(0.75),
+                    ..default()
+                },
+                Node {
+                    width: px(26),
+                    height: px(26),
+                    ..default()
+                },
+            ));
+            row.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(4),
+                ..default()
+            })
+            .with_children(|col| {
+                col.spawn((WeaponName, Text::new(""), condensed(&fonts.condensed, 13.0), TextColor(ink(0.6)), shadow()));
+                col.spawn(Node {
+                    column_gap: px(5),
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|rounds| {
+                    for i in 0..crate::combat::CYLINDER {
+                        rounds.spawn((
+                            Round(i),
+                            Node {
+                                width: px(5),
+                                height: px(5),
+                                border: UiRect::all(px(1)),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BorderColor::all(ink(0.6)),
+                            BackgroundColor(Color::NONE),
+                        ));
+                    }
+                    rounds.spawn((
+                        ReserveText,
+                        Text::new(""),
+                        sans(11.0),
+                        TextColor(ink(0.5)),
+                        Node {
+                            margin: UiRect::left(px(6)),
+                            ..default()
+                        },
+                    ));
+                });
+            });
+        });
+
+    // --- Mira del revólver -----------------------------------------------------
+    commands.spawn((
+        AimReticle,
+        ImageNode {
+            image: icons.get(Icon::Crosshair),
+            color: Color::NONE,
+            ..default()
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            left: percent(50),
+            top: percent(50),
+            width: px(26),
+            height: px(26),
+            margin: UiRect::all(px(-13)),
+            ..default()
+        },
+    ));
 
     // --- Retícula de la Lente --------------------------------------------------
     commands.spawn((
@@ -465,8 +562,13 @@ fn spawn_hud(mut commands: Commands, fonts: Res<UiFonts>, icons: Res<Icons>) {
                 ("Mayús", "Correr"),
                 ("Ctrl · C", "Agacharse"),
                 ("Espacio", "Saltar"),
-                ("Clic der.", "Lente de percepción"),
-                ("R", "Ritual del reloj"),
+                ("Clic izq.", "Golpear · disparar"),
+                ("Clic der.", "Apuntar"),
+                ("R", "Recargar"),
+                ("Tab · 1-3", "Cambiar de arma"),
+                ("X", "Detener el tiempo"),
+                ("Q", "Lente de percepción"),
+                ("F", "Ritual del reloj"),
                 ("E", "Usar"),
                 ("V", "Cambiar de hombro"),
                 ("Esc", "Pausa"),
@@ -675,6 +777,8 @@ fn update_touch_ui(
     mut buttons: Query<(&TouchButtonUi, &mut Visibility, &mut BackgroundColor, &mut BorderColor)>,
     mut icons: Query<(&TouchIcon, &mut ImageNode), (Without<StickBase>, Without<StickKnob>)>,
     mut use_label: Query<&mut Text, With<UseLabel>>,
+    arsenal: Res<crate::combat::Arsenal>,
+    icon_set: Res<Icons>,
     mut stick_parts: ParamSet<(
         Query<(&mut Node, &mut Visibility), (With<StickBase>, Without<TouchButtonUi>)>,
         Query<(&mut Node, &mut Visibility), (With<StickKnob>, Without<TouchButtonUi>)>,
@@ -686,7 +790,10 @@ fn update_touch_ui(
 
     for (button, mut vis, mut bg, mut border) in &mut buttons {
         let b = button.0;
-        let visible = show && (b != TouchButton::Use || touch.use_enabled);
+        // Cambiar de arma solo tiene sentido con más de una.
+        let visible = show
+            && (b != TouchButton::Use || touch.use_enabled)
+            && (b != TouchButton::Weapon || arsenal.has(crate::combat::Weapon::Club) || arsenal.has(crate::combat::Weapon::Revolver));
         vis.set_if_neq(if visible { Visibility::Inherited } else { Visibility::Hidden });
         if b == TouchButton::Pause {
             continue;
@@ -709,7 +816,30 @@ fn update_touch_ui(
     }
     for (icon, mut image) in &mut icons {
         let on = touch.held(icon.0) || (icon.0 == TouchButton::Focus && lucidity.focusing);
-        image.color = if on { WARM } else { ink(0.85) };
+        // El reloj tachado se apaga mientras recarga su poder.
+        let dim = icon.0 == TouchButton::Power && arsenal.power_cooldown > 0.0;
+        image.color = if on {
+            WARM
+        } else if dim {
+            ink(0.3)
+        } else {
+            ink(0.85)
+        };
+        let wanted = match icon.0 {
+            TouchButton::Attack => Some(match arsenal.equipped {
+                crate::combat::Weapon::Hands => Icon::Strike,
+                crate::combat::Weapon::Club => Icon::Club,
+                crate::combat::Weapon::Revolver => Icon::Crosshair,
+            }),
+            TouchButton::Weapon => Some(arsenal.equipped.icon()),
+            _ => None,
+        };
+        if let Some(w) = wanted {
+            let handle = icon_set.get(w);
+            if image.image != handle {
+                image.image = handle;
+            }
+        }
     }
     if let Some(prompt) = focused.prompt {
         for mut t in &mut use_label {
@@ -736,6 +866,76 @@ fn update_touch_ui(
     let portrait = windows.iter().next().is_some_and(|w| w.height() > w.width() * 1.05);
     for mut vis in &mut stick_parts.p2() {
         vis.set_if_neq(if touch.active && portrait { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn update_weapon_hud(
+    state: Res<State<GameState>>,
+    capture: Option<Res<crate::capture::CaptureConfig>>,
+    arsenal: Res<crate::combat::Arsenal>,
+    touch: Res<TouchState>,
+    icon_set: Res<Icons>,
+    mut panel: Query<&mut Visibility, With<WeaponPanel>>,
+    mut name: Query<&mut Text, (With<WeaponName>, Without<ReserveText>)>,
+    mut reserve: Query<&mut Text, (With<ReserveText>, Without<WeaponName>)>,
+    mut icon: Query<&mut ImageNode, (With<WeaponIcon>, Without<AimReticle>)>,
+    mut rounds: Query<(&Round, &mut BackgroundColor, &mut BorderColor, &mut Node)>,
+    mut reticle: Query<&mut ImageNode, (With<AimReticle>, Without<WeaponIcon>)>,
+) {
+    use crate::combat::Weapon;
+    // Solo jugando y cuando ya tienes algún arma.
+    let playing = capture.is_some() || *state.get() == GameState::Playing;
+    let armed = playing && (arsenal.has(Weapon::Club) || arsenal.has(Weapon::Revolver));
+    for mut vis in &mut panel {
+        vis.set_if_neq(if armed { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    let revolver = arsenal.equipped == Weapon::Revolver;
+    for mut t in &mut name {
+        let label = if revolver && arsenal.reloading {
+            "RECARGANDO".to_string()
+        } else {
+            arsenal.equipped.name().to_uppercase()
+        };
+        if t.0 != label {
+            t.0 = label;
+        }
+    }
+    for mut image in &mut icon {
+        let handle = icon_set.get(arsenal.equipped.icon());
+        if image.image != handle {
+            image.image = handle;
+        }
+    }
+    for (round, mut bg, mut border, mut node) in &mut rounds {
+        let shown = if revolver { Display::Flex } else { Display::None };
+        if node.display != shown {
+            node.display = shown;
+        }
+        let full = round.0 < arsenal.loaded;
+        bg.0 = if full { ink(0.85) } else { Color::NONE };
+        *border = BorderColor::all(if full { ink(0.85) } else { ink(0.35) });
+    }
+    for mut t in &mut reserve {
+        let label = if revolver { format!("{}", arsenal.reserve) } else { String::new() };
+        if t.0 != label {
+            t.0 = label;
+        }
+    }
+    // Mira: al apuntar (o siempre con el revólver en pantalla táctil). Se calienta al acertar.
+    for mut image in &mut reticle {
+        let target = if revolver && (arsenal.aiming || touch.active) && !arsenal.reloading {
+            0.4 + 0.45 * arsenal.aim_blend
+        } else {
+            0.0
+        };
+        let a = image.color.alpha();
+        let a = a + (target - a) * 0.25;
+        image.color = if arsenal.hit_marker > 0.0 {
+            INK.mix(&WARM, arsenal.hit_marker).with_alpha(a.max(0.9 * arsenal.hit_marker))
+        } else {
+            INK.with_alpha(a)
+        };
     }
 }
 

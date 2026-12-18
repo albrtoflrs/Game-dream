@@ -3,8 +3,9 @@
 //! - Mitad izquierda de la pantalla: joystick virtual (aparece donde pones el dedo).
 //!   Llevarlo hasta el borde hace correr.
 //! - Mitad derecha: arrastrar para mirar.
-//! - Botones a la derecha: Usar, Lente (mantener), Saltar, Agacharse (alternar),
-//!   Ritual (mantener) y Hombro. Arriba a la derecha: Pausa.
+//! - Botones a la derecha: Atacar (el grande), Lente (mantener), Saltar,
+//!   Agacharse (alternar), Ritual (mantener), Poder del reloj y Usar (solo cuando
+//!   hay algo cerca). Arriba a la derecha: Arma, Hombro y Pausa.
 //!
 //! Admite varios dedos a la vez (moverse, mirar y mantener la Lente).
 
@@ -15,6 +16,9 @@ use bevy::{input::touch::Touches, prelude::*, window::PrimaryWindow};
 /// Botones táctiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TouchButton {
+    Attack,
+    Weapon,
+    Power,
     Use,
     Focus,
     Jump,
@@ -25,7 +29,10 @@ pub enum TouchButton {
 }
 
 impl TouchButton {
-    pub const ALL: [TouchButton; 7] = [
+    pub const ALL: [TouchButton; 10] = [
+        TouchButton::Attack,
+        TouchButton::Weapon,
+        TouchButton::Power,
         TouchButton::Use,
         TouchButton::Focus,
         TouchButton::Jump,
@@ -38,6 +45,10 @@ impl TouchButton {
     pub fn icon(self) -> crate::icons::Icon {
         use crate::icons::Icon;
         match self {
+            // El icono de Atacar y de Arma cambia con el arma (lo decide la interfaz).
+            TouchButton::Attack => Icon::Strike,
+            TouchButton::Weapon => Icon::Hand,
+            TouchButton::Power => Icon::StopTime,
             TouchButton::Use => Icon::Use,
             TouchButton::Focus => Icon::Eye,
             TouchButton::Jump => Icon::Jump,
@@ -53,11 +64,14 @@ impl TouchButton {
     /// anclado arriba). En píxeles lógicos.
     pub fn layout(self) -> (f32, f32, f32, bool) {
         match self {
-            TouchButton::Focus => (78.0, 82.0, 80.0, false),
-            TouchButton::Jump => (176.0, 48.0, 56.0, false),
-            TouchButton::Crouch => (190.0, 124.0, 50.0, false),
-            TouchButton::Ritual => (128.0, 176.0, 56.0, false),
-            TouchButton::Use => (52.0, 196.0, 64.0, false),
+            TouchButton::Attack => (84.0, 92.0, 86.0, false),
+            TouchButton::Jump => (190.0, 46.0, 52.0, false),
+            TouchButton::Crouch => (200.0, 118.0, 46.0, false),
+            TouchButton::Focus => (170.0, 186.0, 56.0, false),
+            TouchButton::Ritual => (88.0, 212.0, 52.0, false),
+            TouchButton::Power => (250.0, 168.0, 48.0, false),
+            TouchButton::Use => (254.0, 70.0, 60.0, false),
+            TouchButton::Weapon => (104.0, 36.0, 44.0, true),
             TouchButton::Shoulder => (44.0, 84.0, 40.0, true),
             TouchButton::Pause => (44.0, 36.0, 40.0, true),
         }

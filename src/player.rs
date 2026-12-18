@@ -126,6 +126,7 @@ fn move_player(
     input: Res<PlayerInput>,
     rig: Res<CameraRig>,
     lucidity: Res<Lucidity>,
+    arsenal: Res<crate::combat::Arsenal>,
     mut players: Query<(Entity, &mut Transform, &mut Motor, &Collider), With<Player>>,
     move_and_slide: MoveAndSlide,
 ) {
@@ -141,10 +142,12 @@ fn move_player(
 
     let crouching = input.crouch;
     let in_ritual = motor.ritual_time > 0.0;
-    motor.running = input.run && !crouching && !lucidity.focusing && input.movement.y > 0.1;
+    motor.running = input.run && !crouching && !lucidity.focusing && !arsenal.aiming && input.movement.y > 0.1;
     let speed = if in_ritual {
         0.0
-    } else if lucidity.focusing {
+    } else if arsenal.swing.is_some() {
+        WALK_SPEED * 0.45
+    } else if lucidity.focusing || arsenal.aiming {
         FOCUS_SPEED
     } else if crouching {
         CROUCH_SPEED
@@ -194,7 +197,8 @@ fn move_player(
     motor.crouch = motor.crouch.lerp(if crouching { 1.0 } else { 0.0 }, 1.0 - (-10.0 * dt).exp());
 
     // Girar el cuerpo hacia donde camina; con la Lente, hacia donde mira la cámara.
-    let facing = if lucidity.focusing {
+    // En el modo de capturas, un golpe congelado no gira a Adrián (para verle de perfil).
+    let facing = if lucidity.focusing || (arsenal.faces_camera() && arsenal.forced_swing.is_none()) {
         Some(forward)
     } else if horizontal.length() > 0.2 {
         Some(horizontal.normalize())

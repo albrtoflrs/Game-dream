@@ -2,3 +2,8 @@
 /capturas
 *.swp
 /web/dist
+# Android (lo genera la compilación)
+/android/app/src/main/jniLibs
+/android/app/build
+/android/build
+/android/.gradle

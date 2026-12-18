@@ -235,11 +235,17 @@ fn flicker_lights(
         }
     };
     for (mut light, flicker, mut vis) in &mut spots {
-        light.intensity = flicker.base * factor(flicker);
+        let intensity = flicker.base * factor(flicker);
+        if light.intensity != intensity {
+            light.intensity = intensity;
+        }
         let hidden = flicker.disabled;
         vis.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
     }
     for (mut light, flicker, _) in &mut points {
-        light.intensity = flicker.base * factor(flicker);
+        let intensity = flicker.base * factor(flicker);
+        if light.intensity != intensity {
+            light.intensity = intensity;
+        }
     }
 }
