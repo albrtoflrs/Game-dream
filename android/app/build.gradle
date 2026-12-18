@@ -39,6 +39,12 @@ android {
         }
     }
 
+    // Los TTF van en libcasa.so y los dos JPG ya están en los GLB.
+    // Se mantienen las licencias de las fuentes.
+    androidResources {
+        ignoreAssetsPatterns.addAll(['*.ttf', '*_textura.jpg'])
+    }
+
     sourceSets {
         main {
             assets.srcDirs = ['../../assets']

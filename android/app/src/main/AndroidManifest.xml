@@ -7,25 +7,29 @@
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
-        android:hasCode="false"
         android:appCategory="game"
         android:isGame="true"
         android:extractNativeLibs="true">
 
-        <!-- Sin código Java: la actividad nativa carga libcasa.so (el juego en Rust). -->
+        <activity
+            android:name=".InicioActivity"
+            android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity
             android:name="android.app.NativeActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
+            android:exported="false"
+            android:process=":juego"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
             android:resizeableActivity="false">
             <meta-data android:name="android.app.lib_name" android:value="casa" />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
         </activity>
     </application>
 </manifest>

@@ -8,10 +8,8 @@
 //! - **Límite de 60 FPS:** muchos teléfonos tienen pantallas de 90 o 120 Hz; dibujar
 //!   a esa velocidad calienta el teléfono y acaba yendo a tirones.
 //! - **FPS en pantalla** (pequeño, arriba): para comprobar el rendimiento.
-//! - **Registro de cierres y modo seguro:** si el juego se cierra por un error,
-//!   o no llega a arrancar del todo, la siguiente vez arranca en *modo seguro*
-//!   (sin la resolución reducida, como las versiones que sí se abrían) y enseña
-//!   en el menú qué pasó. El modo seguro dura hasta que se instala otro APK.
+//! - **Recuperación:** InicioActivity registra el arranque incluso antes de cargar
+//!   Rust. Si falla, muestra el informe y permite elegir el motor al volver a abrir.
 //!
 //! En ordenador se puede probar con `GD_ESCALA=1` (y `GD_FPS=1` para el contador).
 
@@ -30,53 +28,34 @@ use crate::{GameState, camera::MainCamera};
 /// Altura de la imagen en la que se dibuja la escena 3D.
 pub const RENDER_HEIGHT: u32 = 480;
 
-/// Número de compilación del APK (lo pone GitHub Actions).
-const BUILD: &str = match option_env!("GITHUB_RUN_NUMBER") {
-    Some(n) => n,
-    None => "local",
-};
-
-/// Arranque: si la vez anterior falló, modo seguro (y por qué).
 struct Launch {
     safe: bool,
-    message: Option<String>,
+    gl: bool,
 }
 
-static STARTUP: OnceLock<Launch> = OnceLock::new();
-
 fn startup() -> &'static Launch {
+    static STARTUP: OnceLock<Launch> = OnceLock::new();
     STARTUP.get_or_init(|| {
         let Some(dir) = data_dir() else {
             return Launch {
                 safe: std::env::var("GD_SEGURO").is_ok(),
-                message: None,
+                gl: false,
             };
         };
-        let crash = dir.join("ultimo-cierre.txt");
-        let marker = dir.join("arrancando");
-        let safe_file = dir.join("modo-seguro");
-        let panic_text = std::fs::read_to_string(&crash).ok();
-        let _ = std::fs::remove_file(&crash);
-        let died_early = marker.exists();
-        let already_safe = std::fs::read_to_string(&safe_file).is_ok_and(|b| b.trim() == BUILD);
-        let message = match (&panic_text, died_early) {
-            (Some(text), _) => Some(format!("La última vez el juego se cerró por un error:\n{text}")),
-            (None, true) => Some("La última vez el juego se cerró al arrancar (sin mensaje de error).".to_string()),
-            _ => None,
-        };
-        let safe = already_safe || message.is_some();
-        if safe {
-            let _ = std::fs::write(&safe_file, BUILD);
+        let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap_or_default();
+        Launch {
+            safe: read("modo-seguro").trim() == "1",
+            gl: read("motor").trim() == "gl",
         }
-        // Se borra cuando el juego lleva un rato funcionando.
-        let _ = std::fs::write(&marker, BUILD);
-        let message = match (message, safe) {
-            (Some(m), _) => Some(format!("{m}\nModo seguro activado (versión {BUILD}).")),
-            (None, true) => Some(format!("Modo seguro (versión {BUILD}).")),
-            _ => None,
-        };
-        Launch { safe, message }
     })
+}
+
+pub fn use_gl() -> bool {
+    startup().gl
+}
+
+pub fn safe_mode() -> bool {
+    startup().safe
 }
 
 /// ¿Dibujar la escena a resolución reducida?
@@ -108,9 +87,6 @@ pub struct ScalePlugin;
 
 impl Plugin for ScalePlugin {
     fn build(&self, app: &mut App) {
-        // Lo antes posible: decidir el modo y empezar a guardar los errores.
-        let _ = startup();
-        install_crash_log();
         app.init_resource::<ScaledView>()
             .add_systems(Startup, spawn_overlays.after(crate::hud::HudSetup))
             .add_systems(Update, (update_fps, show_crash, clear_marker))
@@ -123,8 +99,8 @@ impl Plugin for ScalePlugin {
 }
 
 /// Tras 10 segundos funcionando, el arranque se da por bueno.
-fn clear_marker(time: Res<Time>, mut done: Local<bool>) {
-    if *done || time.elapsed_secs() < 10.0 {
+fn clear_marker(time: Res<Time>, loading: Res<crate::carga::Loading>, mut done: Local<bool>) {
+    if *done || !loading.ready() || time.elapsed_secs() < 10.0 {
         return;
     }
     *done = true;
@@ -229,8 +205,8 @@ fn spawn_overlays(mut commands: Commands) {
             GlobalZIndex(40),
         ));
     }
-    if let Some(message) = &startup().message {
-        let short: String = message.chars().take(320).collect();
+    if safe_mode() {
+        let short = if use_gl() { "Modo seguro · OpenGL ES" } else { "Modo seguro · Vulkan" };
         commands.spawn((
             CrashText,
             Text::new(short),
@@ -316,7 +292,22 @@ fn data_dir() -> Option<std::path::PathBuf> {
 
 /// Guarda el mensaje de cualquier error que cierre el juego (se instala al
 /// montar el juego, después de los plugins del motor, y conserva su gestor).
-fn install_crash_log() {
+pub fn install_crash_log(app: &mut App) {
+    use bevy::render::error_handler::{RenderErrorHandler, RenderErrorPolicy};
+
+    if !cfg!(target_os = "android") {
+        return;
+    }
+    // Los errores de validación de wgpu cierran Bevy sin pasar por panic!.
+    app.insert_resource(RenderErrorHandler(|error, world, _| {
+        let text = format!("GPU {:?} · {} · {:?}", error.ty, error.description, error.source);
+        if let Some(dir) = data_dir() {
+            let _ = std::fs::write(dir.join("ultimo-cierre.txt"), text.chars().take(2000).collect::<String>());
+        }
+        error!("{text}");
+        world.write_message(AppExit::error());
+        RenderErrorPolicy::StopRendering
+    }));
     let Some(dir) = data_dir() else { return };
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -327,7 +318,7 @@ fn install_crash_log() {
             .map(|s| s.to_string())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "error desconocido".into());
-        let _ = std::fs::write(dir.join("ultimo-cierre.txt"), format!("{message}{location}"));
+        let _ = std::fs::write(dir.join("ultimo-cierre.txt"), format!("{location}\n{message}").chars().take(2000).collect::<String>());
         previous(info);
     }));
 }

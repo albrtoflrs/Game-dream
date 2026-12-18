@@ -90,6 +90,7 @@ pub fn run() {
     };
 
     let mut app = App::new();
+    escala::install_crash_log(&mut app);
     app.insert_resource(ClearColor(Color::srgb(0.003, 0.004, 0.007)))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.72, 0.76, 0.86),
@@ -137,13 +138,13 @@ pub fn run() {
     app.run();
 }
 
-/// Motor gráfico. En Android se usa OpenGL ES: algunos controladores Vulkan de
-/// móvil fallan al reservar recursos (el juego se cerraba con «entered
-/// unreachable code» en `wgpu-hal/src/vulkan/descriptor.rs`).
+/// La compilación Android aplica la corrección de Mali de gfx-rs/wgpu#10264.
+/// En recuperación se puede probar OpenGL ES desde fuera del motor.
 fn render_plugin() -> bevy::render::RenderPlugin {
-    let mut settings = bevy::render::settings::WgpuSettings::default();
+    use bevy::render::settings::{Backends, WgpuSettings};
+    let mut settings = WgpuSettings::default();
     if cfg!(target_os = "android") {
-        settings.backends = Some(bevy::render::settings::Backends::GL);
+        settings.backends = Some(if escala::use_gl() { Backends::GL } else { Backends::VULKAN });
     }
     bevy::render::RenderPlugin {
         render_creation: settings.into(),

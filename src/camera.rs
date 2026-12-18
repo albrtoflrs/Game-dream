@@ -151,7 +151,11 @@ fn spawn_camera(mut commands: Commands, quality: Res<Quality>) {
         }
         Quality::Low => {
             // En Android (resolución interna reducida) el MSAA 4x es caro: FXAA basta.
-            if crate::escala::reduced() {
+            if crate::escala::safe_mode() {
+                // Sin otra cámara, textura intermedia, MSAA 4x ni efectos de pantalla.
+                camera.insert((Msaa::Off, Tonemapping::None));
+                camera.remove::<(Hdr, Bloom, ChromaticAberration, Vignette)>();
+            } else if crate::escala::reduced() {
                 camera.insert((Msaa::Off, bevy::anti_alias::fxaa::Fxaa::default()));
             } else {
                 camera.insert(Msaa::Sample4);

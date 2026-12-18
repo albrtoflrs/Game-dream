@@ -4,7 +4,7 @@ name: Android (APK)
 
 on:
   push:
-    branches: ["main", "claude/**"]
+    branches: ["main", "claude/**", "codex/android-redmi-note-11s"]
     paths-ignore: ["docs/**", "**.md", "generadas/**", "subidas/**", "web/**"]
   workflow_dispatch:
 
@@ -38,8 +38,9 @@ jobs:
       - name: Compilar el juego (libcasa.so)
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          python3 herramientas/android/preparar_vulkan.py
           cargo ndk -t arm64-v8a -P 28 -o android/app/src/main/jniLibs \
-            build --profile android -p casa-android
+            build --locked --config target/vulkan.toml --profile android -p casa-android
           ls -la android/app/src/main/jniLibs/arm64-v8a
 
       - name: Java 17
@@ -66,6 +67,7 @@ jobs:
           path: La-casa-que-respira.apk
 
       - name: Publicar en la release «android-prueba»
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-prueba
