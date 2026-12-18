@@ -18,6 +18,7 @@
 
 mod camera;
 mod capture;
+mod characters;
 mod corridor;
 mod hud;
 mod icons;
@@ -105,6 +106,7 @@ fn main() {
             hud::HudPlugin,
             touch::TouchPlugin,
             menu::MenuPlugin,
+            characters::CharactersPlugin,
         ));
 
     if let Some(config) = capture {

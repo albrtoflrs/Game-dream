@@ -35,6 +35,8 @@ pub struct CameraRig {
     shoulder_smooth: f32,
     distance: f32,
     pivot: Option<Vec3>,
+    /// Distancia fija de la cámara (planos de captura); `None` = la normal.
+    pub zoom: Option<f32>,
 }
 
 impl Default for CameraRig {
@@ -46,6 +48,7 @@ impl Default for CameraRig {
             shoulder_smooth: 1.0,
             distance: 2.6,
             pivot: None,
+            zoom: None,
         }
     }
 }
@@ -192,7 +195,9 @@ fn follow_player(
     rig.shoulder_smooth = rig.shoulder_smooth.lerp(shoulder, 1.0 - (-8.0 * dt).exp());
 
     // La Lente acerca la cámara; correr la aleja un poco.
-    let wanted_distance = if lucidity.focusing {
+    let wanted_distance = if let Some(z) = rig.zoom {
+        z
+    } else if lucidity.focusing {
         1.45
     } else if motor.running {
         2.9

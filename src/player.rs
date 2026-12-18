@@ -5,7 +5,7 @@
 //! Mixamo, se sustituye `spawn_body` y el resto sigue funcionando.
 
 use avian3d::prelude::*;
-use bevy::{light::NotShadowCaster, prelude::*};
+use bevy::prelude::*;
 
 use crate::{
     camera::CameraRig,
@@ -53,10 +53,6 @@ impl Motor {
     }
 }
 
-/// Raíz del cuerpo visible (se escala al agacharse).
-#[derive(Component)]
-pub struct Body;
-
 /// Luz fría del reloj de bolsillo.
 #[derive(Component)]
 pub struct WatchLight;
@@ -86,11 +82,7 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-fn spawn_player(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+fn spawn_player(mut commands: Commands, assets: Res<AssetServer>) {
     let player = commands
         .spawn((
             Name::new("Adrián"),
@@ -103,96 +95,7 @@ fn spawn_player(
             CustomPositionIntegration,
         ))
         .id();
-
-    let suit = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.11, 0.13, 0.22),
-        perceptual_roughness: 0.6,
-        ..default()
-    });
-    let shirt = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.92, 0.92, 0.9),
-        perceptual_roughness: 0.7,
-        ..default()
-    });
-    let skin = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.78, 0.72),
-        perceptual_roughness: 0.55,
-        ..default()
-    });
-    let hair = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.02, 0.02, 0.02),
-        perceptual_roughness: 0.35,
-        ..default()
-    });
-    let glove = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.95, 0.95, 0.94),
-        perceptual_roughness: 0.8,
-        ..default()
-    });
-    let silver = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.9, 0.9, 0.92),
-        metallic: 1.0,
-        perceptual_roughness: 0.1,
-        emissive: LinearRgba::rgb(0.4, 0.45, 0.5),
-        ..default()
-    });
-
-    let foot = -HALF_HEIGHT;
-    let mut part = |mesh: Mesh, mat: &Handle<StandardMaterial>, t: Transform| {
-        commands
-            .spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mat.clone()), t, NotShadowCaster))
-            .id()
-    };
-    // Cuerpo alto y delgado (piernas + torso), cuello largo y cabeza.
-    let legs = part(
-        Capsule3d::new(0.12, 0.8).into(),
-        &suit,
-        Transform::from_xyz(0.0, foot + 0.52, 0.0).with_scale(Vec3::new(1.25, 1.0, 0.9)),
-    );
-    let torso = part(
-        Capsule3d::new(0.19, 0.5).into(),
-        &suit,
-        Transform::from_xyz(0.0, foot + 1.3, 0.0).with_scale(Vec3::new(1.0, 1.0, 0.7)),
-    );
-    let collar = part(
-        Cylinder::new(0.06, 0.06).into(),
-        &shirt,
-        Transform::from_xyz(0.0, foot + 1.66, 0.0),
-    );
-    let neck = part(
-        Cylinder::new(0.045, 0.14).into(),
-        &skin,
-        Transform::from_xyz(0.0, foot + 1.74, 0.0),
-    );
-    let head = part(
-        Sphere::new(0.105).into(),
-        &skin,
-        Transform::from_xyz(0.0, foot + 1.86, 0.0).with_scale(Vec3::new(0.9, 1.15, 1.0)),
-    );
-    let hair_cap = part(
-        Sphere::new(0.108).into(),
-        &hair,
-        Transform::from_xyz(0.0, foot + 1.895, 0.012).with_scale(Vec3::new(0.92, 0.9, 1.0)),
-    );
-    let mut parts = vec![legs, torso, collar, neck, head, hair_cap];
-    for side in [-1.0f32, 1.0] {
-        parts.push(part(
-            Capsule3d::new(0.05, 0.58).into(),
-            &suit,
-            Transform::from_xyz(side * 0.24, foot + 1.22, 0.0).with_rotation(Quat::from_rotation_z(side * 0.05)),
-        ));
-        parts.push(part(
-            Sphere::new(0.05).into(),
-            &glove,
-            Transform::from_xyz(side * 0.255, foot + 0.86, 0.0),
-        ));
-    }
-    // El reloj de bolsillo en la mano derecha, con su luz fría.
-    let watch = part(
-        Cylinder::new(0.03, 0.01).into(),
-        &silver,
-        Transform::from_xyz(0.25, foot + 0.86, -0.07).with_rotation(Quat::from_rotation_x(1.2)),
-    );
+    // Luz fría del reloj de bolsillo (pasa a la mano derecha cuando carga el modelo).
     let watch_light = commands
         .spawn((
             WatchLight,
@@ -203,14 +106,19 @@ fn spawn_player(
                 radius: 0.03,
                 ..default()
             },
-            Transform::from_xyz(0.25, foot + 0.95, -0.2),
+            Transform::from_xyz(0.25, -0.1, -0.2),
         ))
         .id();
-    parts.push(watch);
-
-    let body = commands.spawn((Body, Transform::default(), Visibility::default())).id();
-    commands.entity(body).add_children(&parts);
-    commands.entity(player).add_children(&[body, watch_light]);
+    commands.entity(player).add_child(watch_light);
+    // El modelo 3D de Adrián, con los pies en el suelo.
+    crate::characters::spawn_model(
+        &mut commands,
+        &assets,
+        player,
+        crate::characters::Model::Adrian,
+        crate::characters::Animator::Player,
+        -HALF_HEIGHT,
+    );
 }
 
 fn move_player(
@@ -338,24 +246,13 @@ fn ritual(
 }
 
 fn animate_body(
-    time: Res<Time>,
     lucidity: Res<Lucidity>,
     players: Query<&Motor, With<Player>>,
-    mut bodies: Query<&mut Transform, With<Body>>,
     mut watch: Query<&mut PointLight, With<WatchLight>>,
 ) {
     let Ok(motor) = players.single() else {
         return;
     };
-    let t = time.elapsed_secs();
-    let speed = Vec2::new(motor.velocity.x, motor.velocity.z).length();
-    for mut body in &mut bodies {
-        // Agacharse: el cuerpo se encoge. Caminar: un leve balanceo.
-        let crouch_scale = 1.0 - 0.32 * motor.crouch;
-        let bob = (t * speed * 3.2).sin().abs() * 0.025 * (speed / RUN_SPEED).min(1.0);
-        body.scale = Vec3::new(1.0, crouch_scale, 1.0);
-        body.translation.y = -HALF_HEIGHT * (1.0 - crouch_scale) + bob;
-    }
     for mut light in &mut watch {
         let ritual_pulse = if motor.ritual_time > 0.0 {
             ((motor.ritual_time / RITUAL_TICK_TIME).fract() * std::f32::consts::PI).sin() * 160.0

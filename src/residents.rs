@@ -27,6 +27,8 @@ pub struct Resident {
     pub seen: bool,
     /// Tiempo seguido sin ser visto.
     unseen_time: f32,
+    /// Se ha movido desde la última vez que lo viste (cambiará de postura).
+    moved: bool,
 }
 
 pub struct ResidentsPlugin;
@@ -95,7 +97,8 @@ fn advance_unseen(
     time: Res<Time>,
     mut lucidity: ResMut<Lucidity>,
     players: Query<&Transform, (With<Player>, Without<Resident>)>,
-    mut residents: Query<(&mut Transform, &mut Resident)>,
+    mut residents: Query<(&mut Transform, &mut Resident, &Children)>,
+    mut rigs: Query<&mut crate::characters::Rig>,
     mut story: MessageWriter<StoryEvent>,
 ) {
     let dt = time.delta_secs();
@@ -108,12 +111,16 @@ fn advance_unseen(
         return;
     }
 
-    for (mut tf, mut resident) in &mut residents {
+    for (mut tf, mut resident, children) in &mut residents {
         let to_player = Vec3::new(feet.x - tf.translation.x, 0.0, feet.z - tf.translation.z);
         let dist = to_player.length();
 
         if resident.seen {
             resident.unseen_time = 0.0;
+            // Al volver a mirarlo, ya está en otra postura.
+            if resident.moved {
+                resident.moved = false;
+            }
             if dist < 6.0 {
                 story.write(StoryEvent(Beat::ResidentSeen));
             }
@@ -127,6 +134,16 @@ fn advance_unseen(
                 tf.translation.z = tf.translation.z.clamp(ROOM_MIN.y + 0.4, ROOM_MAX.y - 0.4);
                 // Siempre de cara a Adrián.
                 tf.rotation = Quat::from_rotation_y(f32::atan2(to_player.x, to_player.z));
+                if !resident.moved {
+                    resident.moved = true;
+                    for child in children.iter() {
+                        if let Ok(mut rig) = rigs.get_mut(child) {
+                            if let crate::characters::Animator::Frozen { seed } = &mut rig.animator {
+                                *seed = seed.wrapping_add(1);
+                            }
+                        }
+                    }
+                }
             }
         }
 

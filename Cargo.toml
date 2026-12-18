@@ -51,7 +51,7 @@ lto = "thin"
 # Versión web (móvil): optimizada en tamaño para que cargue rápido.
 [profile.web]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = "debuginfo"

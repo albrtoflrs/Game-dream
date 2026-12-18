@@ -52,6 +52,10 @@ struct Shot {
     lucidity: f32,
     focus: bool,
     true_door_open: bool,
+    /// Adrián de cara a la cámara (para ver el personaje de frente).
+    face_camera: bool,
+    /// Distancia fija de la cámara.
+    zoom: Option<f32>,
 }
 
 fn shots() -> Vec<Shot> {
@@ -63,6 +67,8 @@ fn shots() -> Vec<Shot> {
         lucidity: 100.0,
         focus: false,
         true_door_open: false,
+        face_camera: false,
+        zoom: None,
     };
     vec![
         Shot {
@@ -88,6 +94,13 @@ fn shots() -> Vec<Shot> {
             ..base
         },
         Shot {
+            name: "035-inquilino",
+            feet: Vec3::new(-3.0, 0.0, 0.2),
+            look_at: Vec3::new(12.0, 1.4, 0.4),
+            loops: 3,
+            ..base
+        },
+        Shot {
             name: "04-pasillo-anomalia",
             feet: Vec3::new(-4.5, 0.0, -0.2),
             look_at: Vec3::new(-20.0, 1.4, 0.0),
@@ -109,6 +122,21 @@ fn shots() -> Vec<Shot> {
             look_at: Vec3::new(-3.0, 1.6, -3.5),
             loops: 2,
             true_door_open: true,
+            ..base
+        },
+        Shot {
+            name: "00-adrian-frente",
+            feet: Vec3::new(0.0, 0.0, 5.0),
+            look_at: Vec3::new(0.0, 1.3, 8.0),
+            face_camera: true,
+            ..base
+        },
+        Shot {
+            name: "001-adrian-cara",
+            feet: Vec3::new(0.0, 0.0, 5.0),
+            look_at: Vec3::new(0.0, 1.75, 8.0),
+            face_camera: true,
+            zoom: Some(0.75),
             ..base
         },
         Shot {
@@ -160,10 +188,14 @@ fn drive(
             tf.translation = shot.feet + Vec3::Y * (HALF_HEIGHT + 0.02);
             let dir = (shot.look_at - shot.feet).with_y(0.0).normalize_or_zero();
             tf.rotation = Quat::from_rotation_y(f32::atan2(-dir.x, -dir.z));
+            if shot.face_camera {
+                tf.rotation *= Quat::from_rotation_y(std::f32::consts::PI);
+            }
             motor.velocity = Vec3::ZERO;
             let eye = shot.feet + Vec3::Y * 1.66;
             rig.look_at(eye, shot.look_at);
         }
+        rig.zoom = shot.zoom;
         loop_state.loops = shot.loops;
         loop_state.sealed = shot.loops > 0;
         loop_state.escaped = shot.true_door_open;

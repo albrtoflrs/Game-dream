@@ -46,6 +46,16 @@ pub struct LoopSurpriseDoor {
     pub show: bool,
 }
 
+/// Entidad que se desplaza con el jugador en cada salto del bucle (para que no se note).
+#[derive(Component)]
+pub struct WrapsWithPlayer;
+
+/// El Inquilino, cuando se aparece en el pasillo.
+#[derive(Component)]
+struct TenantApparition {
+    age: f32,
+}
+
 /// Luz empotrada del pasillo; `goes_dark` = se apaga en la 2.ª vuelta.
 #[derive(Component)]
 pub struct LoopLight {
@@ -62,7 +72,7 @@ impl Plugin for CorridorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LoopState>().add_systems(
             Update,
-            (wrap_player, apply_loop_changes)
+            (wrap_player, apply_loop_changes, tenant_apparition)
                 .chain()
                 .in_set(CorridorSystems)
                 .after(crate::player::PlayerSystems::Move),
@@ -77,6 +87,7 @@ pub fn in_corridor(pos: Vec3) -> bool {
 
 fn wrap_player(
     mut player: Query<&mut Transform, With<Player>>,
+    mut followers: Query<&mut Transform, (With<WrapsWithPlayer>, Without<Player>)>,
     mut state: ResMut<LoopState>,
     mut story: MessageWriter<StoryEvent>,
 ) {
@@ -96,6 +107,9 @@ fn wrap_player(
         return;
     };
     transform.translation.x += shift;
+    for mut tf in &mut followers {
+        tf.translation.x += shift;
+    }
     state.loops += 1;
     let beat = match state.loops {
         1 => Some(Beat::Loop1),
@@ -140,5 +154,62 @@ fn apply_loop_changes(
 
     for (mut flicker, light) in &mut lights {
         flicker.disabled = light.goes_dark && loops >= 2;
+    }
+}
+
+/// En la 3.ª vuelta, el Inquilino aparece más adelante enderezando un cuadro.
+/// Si Adrián se acerca, o pasa un rato, ya no está.
+#[allow(clippy::too_many_arguments)]
+fn tenant_apparition(
+    mut commands: Commands,
+    time: Res<Time>,
+    state: Res<LoopState>,
+    assets: Res<AssetServer>,
+    players: Query<(&Transform, &crate::player::Motor), With<Player>>,
+    mut tenants: Query<(Entity, &Transform, &mut TenantApparition), Without<Player>>,
+    mut lucidity: ResMut<crate::lucidity::Lucidity>,
+    mut done: Local<bool>,
+    mut story: MessageWriter<StoryEvent>,
+) {
+    let Ok((player_tf, motor)) = players.single() else { return };
+    let p = player_tf.translation;
+    if !*done && state.loops >= 3 && in_corridor(p) {
+        *done = true;
+        // Delante de Adrián, en el sentido en que camina, junto a un retrato.
+        let dir = if motor.velocity.x.abs() > 0.1 { motor.velocity.x.signum() } else { 1.0 };
+        let portrait_x = ((p.x + dir * 9.0 - 2.0) / 4.0).round() * 4.0 + 2.0;
+        // De cara a la pared, con Adrián a su derecha: mira al sur si Adrián viene
+        // desde -X, y al norte si viene desde +X.
+        let (z, yaw) = if dir > 0.0 { (0.72, std::f32::consts::PI) } else { (-0.72, 0.0) };
+        let x = portrait_x + 0.42 * dir;
+        let tenant = commands
+            .spawn((
+                Name::new("El Inquilino"),
+                TenantApparition { age: 0.0 },
+                WrapsWithPlayer,
+                Transform::from_xyz(x, 0.0, z).with_rotation(Quat::from_rotation_y(yaw)),
+                Visibility::default(),
+            ))
+            .id();
+        crate::characters::spawn_model(
+            &mut commands,
+            &assets,
+            tenant,
+            crate::characters::Model::Tenant,
+            crate::characters::Animator::Tenant,
+            0.0,
+        );
+        story.write(StoryEvent(Beat::TenantSeen));
+        return;
+    }
+    for (entity, tf, mut tenant) in &mut tenants {
+        tenant.age += time.delta_secs();
+        let near = Vec2::new(tf.translation.x - p.x, tf.translation.z - p.z).length() < 4.2;
+        if near || tenant.age > 25.0 {
+            commands.entity(entity).despawn();
+            lucidity.shock = 1.0;
+            lucidity.drain(12.0);
+            story.write(StoryEvent(Beat::TenantGone));
+        }
     }
 }

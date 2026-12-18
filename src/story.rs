@@ -33,6 +33,8 @@ pub enum Beat {
     WakeUp,
     Television,
     LowLucidity,
+    TenantSeen,
+    TenantGone,
 }
 
 #[derive(Message, Debug, Clone, Copy)]
@@ -236,6 +238,16 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
             Beat::LowLucidity => {
                 if n.cooled(beat, 60.0) {
                     n.hint("Lucidez baja: busca una luz cálida o haz el ritual (mantén R).");
+                }
+            }
+            Beat::TenantSeen => {
+                if n.first(beat) {
+                    n.say(0.2, line("C1_ADRIAN_0080", "ADRIÁN", "¿Hola? Usted… no debería estar aquí.", 3.5));
+                }
+            }
+            Beat::TenantGone => {
+                if n.first(beat) {
+                    n.say(0.4, line("C1_VOZ_0003", "VOZ (SUSURRO)", "Todo en su sitio.", 2.8));
                 }
             }
             Beat::Collapse => {}

@@ -93,7 +93,6 @@ pub struct Palette {
     pub lamp_warm: Handle<StandardMaterial>,
     pub lamp_cold: Handle<StandardMaterial>,
     pub photo: Handle<StandardMaterial>,
-    pub mannequin: Handle<StandardMaterial>,
     pub crt_plastic: Handle<StandardMaterial>,
     pub crt_screen: Handle<StandardMaterial>,
     pub water: Handle<StandardMaterial>,
@@ -119,7 +118,6 @@ impl Palette {
         let trim = mat(Color::srgb(0.90, 0.89, 0.86), 0.6);
         let leather = mat(Color::srgb(0.78, 0.71, 0.6), 0.55);
         let ceramic = mat(Color::srgb(0.93, 0.93, 0.92), 0.25);
-        let mannequin = mat(Color::srgb(0.82, 0.78, 0.72), 0.65);
         let crt_plastic = mat(Color::srgb(0.16, 0.16, 0.17), 0.5);
         let lawn = mat(Color::srgb(0.05, 0.08, 0.04), 1.0);
         let pool_tile = mat(Color::srgb(0.88, 0.9, 0.9), 0.3);
@@ -189,7 +187,6 @@ impl Palette {
             lamp_warm,
             lamp_cold,
             photo,
-            mannequin,
             crt_plastic,
             crt_screen,
             water,
@@ -249,6 +246,7 @@ fn build_level(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     quality: Res<Quality>,
+    assets: Res<AssetServer>,
 ) {
     let p = Palette::new(&mut materials, &mut images);
     let mut b = Builder {
@@ -259,7 +257,7 @@ fn build_level(
 
     build_hall(&mut b, &p, shadows);
     build_corridor(&mut b, &p, shadows);
-    build_living_room(&mut b, &p, shadows);
+    build_living_room(&mut b, &p, &assets, shadows);
     build_exterior(&mut b, &p);
 
     // Volumen de niebla para los rayos de luz (solo en calidad alta).
@@ -417,7 +415,7 @@ fn build_corridor(b: &mut Builder, p: &Palette, shadows: bool) {
 // Salón de doble altura
 // ---------------------------------------------------------------------------
 
-fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
+fn build_living_room(b: &mut Builder, p: &Palette, assets: &AssetServer, shadows: bool) {
     let (min, max, h) = (ROOM_MIN, ROOM_MAX, ROOM_HEIGHT);
     let cx = (min.x + max.x) * 0.5;
 
@@ -537,12 +535,15 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
     }
 
     // Los Residentes: maniquíes que solo se mueven cuando no los miras.
-    for (pos, yaw) in [
+    for (k, (pos, yaw)) in [
         (Vec3::new(-1.5, 0.0, -15.6), 0.3),
         (Vec3::new(9.5, 0.0, -15.2), -0.4),
         (Vec3::new(10.6, 0.0, -9.0), -FRAC_PI_2),
-    ] {
-        resident(b, p, pos, yaw);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        resident(b, assets, pos, yaw, 11 + k as u32 * 7);
     }
 
     // Luz de luna fría entrando por la cristalera.
@@ -813,8 +814,8 @@ fn lamp_with_shade(
     ));
 }
 
-/// Un Residente: figura lisa como un maniquí, sin rasgos.
-fn resident(b: &mut Builder, p: &Palette, pos: Vec3, yaw: f32) {
+/// Un Residente: maniquí liso, sin rasgos, en una postura congelada.
+fn resident(b: &mut Builder, assets: &AssetServer, pos: Vec3, yaw: f32, seed: u32) {
     let root = b
         .commands
         .spawn((
@@ -830,26 +831,16 @@ fn resident(b: &mut Builder, p: &Palette, pos: Vec3, yaw: f32) {
             Name::new("Residente"),
         ))
         .id();
-    let body = b.mesh(
-        Capsule3d::new(0.18, 1.05),
-        &p.mannequin,
-        Transform::from_xyz(0.0, 0.72, 0.0).with_scale(Vec3::new(1.0, 1.0, 0.75)),
+    // El modelo mira hacia +Z; el Residente "mira" hacia donde indica `yaw`.
+    let model = crate::characters::spawn_model(
+        b.commands,
+        assets,
+        root,
+        crate::characters::Model::Resident,
+        crate::characters::Animator::Frozen { seed },
+        0.0,
     );
-    let neck = b.mesh(Cylinder::new(0.05, 0.18), &p.mannequin, Transform::from_xyz(0.0, 1.5, 0.0));
-    let head = b.mesh(
-        Sphere::new(0.12),
-        &p.mannequin,
-        Transform::from_xyz(0.0, 1.7, 0.0).with_scale(Vec3::new(0.85, 1.15, 0.95)),
-    );
-    let mut parts = vec![body, neck, head];
-    for side in [-1.0, 1.0] {
-        parts.push(b.mesh(
-            Capsule3d::new(0.05, 0.62),
-            &p.mannequin,
-            Transform::from_xyz(side * 0.25, 1.0, 0.0).with_rotation(Quat::from_rotation_z(side * 0.06)),
-        ));
-    }
-    b.commands.entity(root).add_children(&parts);
+    b.commands.entity(model).insert(Transform::default());
 }
 
 /// Foto familiar de estudio generada por código (fondo azul de los 90 y
