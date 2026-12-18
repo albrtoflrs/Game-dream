@@ -60,6 +60,25 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk La-casa-que-respira.apk
           ls -la La-casa-que-respira.apk
 
+      - name: Verificar firma, biblioteca nativa y modelos
+        run: |
+          APK=La-casa-que-respira.apk
+          SIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$SIGNER" verify --verbose "$APK"
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from zipfile import ZipFile
+          with ZipFile("La-casa-que-respira.apk") as apk:
+              assert apk.testzip() is None
+              assert apk.read("lib/arm64-v8a/libcasa.so").startswith(b"\x7fELF")
+              assert b"InicioActivity" in apk.read("classes.dex")
+              models = list(Path("assets/modelos").rglob("*.glb"))
+              for model in models:
+                  assert apk.read(str(model)) == model.read_bytes(), model
+              print(f"{len(models)} modelos verificados")
+          PYTHON
+          sha256sum "$APK"
+
       - name: Guardar el APK
         uses: actions/upload-artifact@v4
         with:

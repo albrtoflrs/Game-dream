@@ -30,7 +30,9 @@ Para regenerar la versión web: `herramientas/compilar_web.sh` (genera `web/dist
 
 ## Instalar en Android (APK)
 
-Cada vez que se suben cambios a GitHub, **GitHub Actions** compila una versión nativa para Android
+Para la rama de prueba de Redmi, consulta [instalación y recuperación](08-prueba-redmi.md).
+
+En las ramas `main` y `claude/**`, al subir cambios de código, **GitHub Actions** compila una versión nativa para Android
 (`.github/workflows/android.yml`) y la deja en la release **«android-prueba»** del repositorio.
 
 1. En el móvil, abre la página del repositorio en GitHub → **Releases** → **Android · versión de prueba**.
@@ -43,7 +45,7 @@ pantalla completa, con los mismos controles táctiles que en la web. La firma (`
 contraseña `android`) es **de prueba y no es secreta**: para publicar en Google Play hará falta una
 firma propia guardada como secreto.
 
-Cómo se monta: `android/` es un crate que arranca el juego con `NativeActivity` (sin código Java);
+Cómo se monta: `android/` es un crate que ejecuta el juego con `NativeActivity` después de la comprobación de `InicioActivity`;
 `cargo ndk` compila `libcasa.so` y Gradle lo empaqueta con los modelos de `assets/`.
 
 ## Qué incluye
@@ -65,8 +67,8 @@ Cómo se monta: `android/` es un crate que arranca el juego con `NativeActivity`
 | Colapso al llegar a 0 de Lucidez y reaparición en el punto de control | ✅ |
 | Menú principal y de pausa cinematográficos (Iniciar, Ajustes, Controles, Pantalla completa) | ✅ |
 | Controles táctiles y versión web para móvil | ✅ |
-| Combate | ⏳ Siguiente paso |
-| Modelos, animaciones, texturas, sonido | ⏳ Cuando lleguen tus recursos |
+| Combate | Palo, revólver y poder del reloj |
+| Recursos | 22 modelos, animación procedural y texturas. Audio pendiente |
 
 ## Cómo se juega (recorrido del prototipo)
 

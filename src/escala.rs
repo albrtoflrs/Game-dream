@@ -290,8 +290,7 @@ fn data_dir() -> Option<std::path::PathBuf> {
     }
 }
 
-/// Guarda el mensaje de cualquier error que cierre el juego (se instala al
-/// montar el juego, después de los plugins del motor, y conserva su gestor).
+/// Registra errores de Rust y de renderizado antes de inicializar los plugins.
 pub fn install_crash_log(app: &mut App) {
     use bevy::render::error_handler::{RenderErrorHandler, RenderErrorPolicy};
 

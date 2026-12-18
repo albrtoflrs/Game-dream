@@ -38,6 +38,7 @@ mod prologue;
 mod props;
 mod residents;
 mod story;
+mod surfaces;
 mod touch;
 
 use avian3d::prelude::*;

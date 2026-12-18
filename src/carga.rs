@@ -109,8 +109,10 @@ fn track_loading(mut loading: ResMut<Loading>, assets: Res<AssetServer>) {
         .iter()
         .filter(|h| {
             // Un modelo que no se pudo descargar no bloquea la partida.
-            assets.is_loaded_with_dependencies(h.id())
-                || assets.load_state(h.id()).is_failed()
+            assets.get_load_states(h.id()).is_some_and(|(model, direct, deps)| {
+                model.is_failed() || direct.is_failed() || deps.is_failed()
+                    || (model.is_loaded() && direct.is_loaded() && deps.is_loaded())
+            })
         })
         .count();
     if done != loading.done {
@@ -203,6 +205,18 @@ fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn models_exist_and_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        for path in super::MODELS {
+            assert!(seen.insert(path), "Modelo duplicado: {path}");
+            let glb = std::fs::read(root.join(path)).unwrap();
+            assert_eq!(&glb[0..4], b"glTF", "{path}");
+            assert_eq!(u32::from_le_bytes(glb[8..12].try_into().unwrap()) as usize, glb.len(), "{path}");
+        }
+    }
+
     #[test]
     fn base64() {
         assert_eq!(super::decode_base64(b"\"SG9sYQ==\"").unwrap(), b"Hola");

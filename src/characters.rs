@@ -411,7 +411,7 @@ fn weapon_arms(
                     (1.0, Vec3::new(0.12, -1.0, 0.05), -0.15),
                 ];
                 let (ql, fl) = keyframes(bones, "upperarm.L", &keys, k);
-                let mirrored: Vec<(f32, Vec3, f32)> = keys.iter().map(|(t, d, f)| (*t, Vec3::new(-d.x, d.y, d.z), *f)).collect();
+                let mirrored = keys.map(|(t, d, f)| (t, Vec3::new(-d.x, d.y, d.z), f));
                 let (qr, fr) = keyframes(bones, "upperarm.R", &mirrored, k);
                 *left_arm = ql * down_l.inverse();
                 *left_fore = rot_x(fl);
@@ -586,7 +586,8 @@ fn animate_rigs(
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
     for (mut rig, mut root_tf) in &mut rigs {
-        let Some(bones) = rig.bones.clone() else { continue };
+        let rig = &mut *rig;
+        let Some(bones) = rig.bones.as_ref() else { continue };
         let pose = match rig.animator {
             Animator::Player => {
                 let Ok(motor) = players.single() else { continue };
@@ -594,14 +595,14 @@ fn animate_rigs(
                 // La fase avanza con la distancia recorrida (zancada de ~1,5 m).
                 rig.phase = (rig.phase + speed * dt * TAU / 1.5).rem_euclid(TAU);
                 rig.idle = if speed < 0.15 && motor.grounded { rig.idle + dt } else { 0.0 };
-                let pose = pose_player(&bones, motor, &lucidity, &arsenal, camera.pitch, rig.phase, t, rig.idle);
+                let pose = pose_player(bones, motor, &lucidity, &arsenal, camera.pitch, rig.phase, t, rig.idle);
                 rig.lift += (pose.lift - rig.lift) * (1.0 - (-12.0 * dt).exp());
                 root_tf.translation.y = -HALF_HEIGHT + rig.lift;
                 pose
             }
             // La semilla del Residente cambia cada vez que se mueve sin ser visto.
-            Animator::Frozen { seed } => pose_frozen(&bones, seed),
-            Animator::Tenant => pose_tenant(&bones, t),
+            Animator::Frozen { seed } => pose_frozen(bones, seed),
+            Animator::Tenant => pose_tenant(bones, t),
             Animator::Hunter {
                 seed,
                 phase,
@@ -609,12 +610,12 @@ fn animate_rigs(
                 lunge,
                 stagger,
             } => {
-                let pose = pose_hunter(&bones, seed, phase, moving, lunge, stagger);
+                let pose = pose_hunter(bones, seed, phase, moving, lunge, stagger);
                 root_tf.translation.y = pose.lift;
                 pose
             }
             Animator::Seated => {
-                let pose = pose_seated(&bones, t);
+                let pose = pose_seated(bones, t);
                 root_tf.translation.y = pose.lift;
                 pose
             }

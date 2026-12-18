@@ -13,5 +13,5 @@ crate-type = ["cdylib"]
 [dependencies]
 game_dream = { path = ".." }
 bevy = { version = "0.20.1", default-features = false, features = ["android-native-activity"] }
-# OpenGL ES para Android (el juego lo elige en vez de Vulkan; ver `render_plugin` en src/lib.rs).
+# OpenGL ES como alternativa de recuperación si Vulkan no arranca.
 wgpu = { version = "30", default-features = false, features = ["gles"] }

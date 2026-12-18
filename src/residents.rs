@@ -128,7 +128,7 @@ fn check_visibility(
     let forward = cam_tf.forward();
     // Margen generoso: si está cerca del borde de la pantalla, cuenta como visto.
     let cos_limit = (fov * 0.5 * 1.25 * 16.0 / 9.0).min(1.45).cos();
-    let excluded: Vec<Entity> = players.iter().collect();
+    let filter = SpatialQueryFilter::from_excluded_entities(players.iter());
 
     for (entity, tf, mut resident) in &mut residents {
         let mut seen = false;
@@ -141,7 +141,6 @@ fn check_visibility(
             if forward.dot(*dir) < cos_limit {
                 continue;
             }
-            let filter = SpatialQueryFilter::from_excluded_entities(excluded.iter().copied());
             let visible = match spatial.cast_ray(cam_pos, dir, dist + 0.5, true, &filter) {
                 Some(hit) => hit.entity == entity || hit.distance >= dist - 0.3,
                 None => true,
