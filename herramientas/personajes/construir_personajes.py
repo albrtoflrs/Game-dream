@@ -100,10 +100,22 @@ REFS = {
     "adrian": dict(
         face=("P01-adrian-cara.jpg", (150, 225), (228, 225), (190, 302)),
         body=("P01-adrian-hoja.jpg", 194, 840, dict(top=97, eyes=130, collar=180, crotch=370, floor=700)),
+        # Perfil (mira a la derecha): centro del torso y de la cabeza.
+        side=(508, 522),
+        # Brazos (hombro, codo, muñeca) en la vista de frente y de espalda, para cada lado.
+        arms=dict(
+            front=dict(R=((122, 198), (100, 290), (76, 342)), L=((268, 198), (290, 290), (314, 342))),
+            back=dict(L=((772, 198), (746, 290), (722, 344)), R=((910, 198), (935, 290), (958, 344))),
+        ),
     ),
     "inquilino": dict(
         face=("P04-inquilino-cara.jpg", (256, 186), (308, 186), (283, 236)),
         body=("P04-inquilino-hoja.jpg", 197, 840, dict(top=92, eyes=127, collar=172, crotch=360, floor=698)),
+        side=(506, 520),
+        arms=dict(
+            front=dict(R=((128, 190), (119, 270), (122, 345)), L=((268, 190), (279, 270), (273, 345))),
+            back=dict(L=((773, 190), (765, 270), (769, 345)), R=((906, 190), (915, 270), (911, 345))),
+        ),
     ),
 }
 TEX_SIZE = 1024
@@ -147,7 +159,7 @@ def to_srgb(c):
     return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
 
 
-def bake_reference_texture(name, V, N, F, FUV, UV, vzone, lin_color, ao, eye_l, eye_r, eye_y, mouth_y, collar_y, crotch_y, height):
+def bake_reference_texture(name, V, N, F, FUV, UV, vzone, lin_color, ao, eye_l, eye_r, eye_y, mouth_y, collar_y, crotch_y, height, joints_pos):
     """Pinta una textura proyectando las imágenes de referencia sobre el modelo.
 
     Para cada píxel de la textura se busca el punto del cuerpo que le corresponde
@@ -174,6 +186,42 @@ def bake_reference_texture(name, V, N, F, FUV, UV, vzone, lin_color, ao, eye_l, 
     model_y = np.array([0.0, crotch_y, collar_y, eye_y, height])
     image_y = np.array([lm["floor"], lm["crotch"], lm["collar"], lm["eyes"], lm["top"]], dtype=float)
     s_body = (lm["floor"] - lm["top"]) / height
+
+    side_cx_torso, side_cx_head = ref["side"]
+    spine_z, head_z = joints_pos["spine_z"], joints_pos["head_z"]
+    prof_y = [0.0, collar_y, eye_y, height]
+
+    def side_u(P):
+        cx = np.interp(P[:, 1], prof_y, [side_cx_torso, side_cx_torso, side_cx_head, side_cx_head])
+        zc = np.interp(P[:, 1], prof_y, [spine_z, spine_z, head_z, head_z])
+        return cx + (P[:, 2] - zc) * s_body
+
+    def arm_uv(P, side, view):
+        """Proyecta puntos del brazo siguiendo sus huesos (hombro-codo-muñeca)."""
+        sh, el, wr = joints_pos[f"arm_{side}"]
+        img_pts = [np.array(p, dtype=float) for p in ref["arms"][view][side]]
+        best_d = np.full(len(P), np.inf)
+        out = np.zeros((len(P), 2))
+        for (a, b), (ia, ib) in (((sh, el), (img_pts[0], img_pts[1])), ((el, wr), (img_pts[1], img_pts[2]))):
+            ab = b - a
+            t = np.clip(((P - a) @ ab) / (ab @ ab), 0, 1.15)
+            closest = a + np.outer(t, ab)
+            r = P - closest
+            d = np.linalg.norm(r, axis=1)
+            bone_dir = ab / np.linalg.norm(ab)
+            lat = np.cross(bone_dir, np.array([0.0, 0.0, 1.0]))
+            lat /= np.linalg.norm(lat) + 1e-9
+            amount = r @ lat
+            seg = ib - ia
+            perp = np.array([-seg[1], seg[0]]) / (np.linalg.norm(seg) + 1e-9)
+            lat_img = np.array([lat[0], -lat[1]]) if view == "front" else np.array([-lat[0], -lat[1]])
+            if perp @ lat_img < 0:
+                perp = -perp
+            uv = ia + np.outer(t, seg) + np.outer(amount * s_body, perp)
+            better = d < best_d
+            out[better] = uv[better]
+            best_d[better] = d[better]
+        return out[:, 0], out[:, 1]
 
     def sample(img, u, v):
         h, w, _ = img.shape
@@ -226,8 +274,14 @@ def bake_reference_texture(name, V, N, F, FUV, UV, vzone, lin_color, ao, eye_l, 
             if zone in ("head",):
                 u = face_mid[0] + P[:, 0] * sx_face
                 v = face_mid[1] - (P[:, 1] - eye_y) * sy_face
-                w = smoothstep(0.2, 0.6, Nn[:, 2])
+                w = smoothstep(0.35, 0.7, Nn[:, 2])
                 c_face = sample(face_img, u, v)
+                # Laterales de la cabeza (pelo, orejas): vista de perfil.
+                ws = smoothstep(0.25, 0.7, np.abs(Nn[:, 0])) * (1 - w)
+                vs = np.interp(P[:, 1], model_y, image_y)
+                us = side_u(P)
+                ws *= sample(mask[..., None].astype(np.float32), us, vs)[:, 0]
+                col = col * (1 - ws[:, None]) + sample(body_img, us, vs) * ws[:, None]
                 col = col * (1 - w[:, None]) + c_face * w[:, None]
                 # Nuca: de la vista de espalda.
                 wb = smoothstep(0.15, 0.5, -Nn[:, 2])
@@ -246,6 +300,17 @@ def bake_reference_texture(name, V, N, F, FUV, UV, vzone, lin_color, ao, eye_l, 
                 wb *= sample(mask[..., None].astype(np.float32), ub, vb)[:, 0]
                 col = col * (1 - wf[:, None]) + c_f * wf[:, None]
                 col = col * (1 - wb[:, None]) + c_b * wb[:, None]
+                ws = smoothstep(0.35, 0.8, np.abs(Nn[:, 0])) * (1 - np.maximum(wf, wb))
+                us = side_u(P)
+                ws *= sample(mask[..., None].astype(np.float32), us, vb)[:, 0]
+                col = col * (1 - ws[:, None]) + sample(body_img, us, vb) * ws[:, None]
+            elif zone == "arm":
+                side = "L" if P[:, 0].mean() > 0 else "R"
+                for view, sign in (("front", 1.0), ("back", -1.0)):
+                    u, v = arm_uv(P, side, view)
+                    w = smoothstep(-0.1, 0.45, sign * Nn[:, 2])
+                    w *= sample(mask[..., None].astype(np.float32), u, v)[:, 0]
+                    col = col * (1 - w[:, None]) + sample(body_img, u, v) * w[:, None]
             # La oclusión ambiental se aplica suave: las imágenes ya traen su sombreado.
             col *= (0.7 + 0.3 * np.clip(occ, 0, 1))[:, None]
             ys, xs = np.nonzero(inside)
@@ -685,6 +750,12 @@ def build(name, cfg):
         tex_image = bake_reference_texture(
             name, V, N, F, FUV, uvs, vzone, A * C, ao_full, eye_l, eye_r, eye_y, mouth_y,
             collar_y, pelvis_y - 0.085, cfg["height"],
+            dict(
+                spine_z=float(jpos("spine02____head")[2]),
+                head_z=float(head_c[2]),
+                arm_L=(jpos("upperarm01.L____head"), jpos("lowerarm01.L____head"), jpos("wrist.L____head")),
+                arm_R=(jpos("upperarm01.R____head"), jpos("lowerarm01.R____head"), jpos("wrist.R____head")),
+            ),
         )
 
     palette = {
