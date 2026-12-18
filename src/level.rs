@@ -75,6 +75,10 @@ pub const DOOR_HEIGHT: f32 = 2.1;
 const WALL: f32 = 0.2;
 
 pub const PLAYER_SPAWN: Vec3 = Vec3::new(0.0, 0.0, 6.6);
+/// La consulta de Adrián (prólogo, mundo real), lejos de la casa.
+pub const CONSULTA_MIN: Vec2 = Vec2::new(96.0, 95.0);
+pub const CONSULTA_MAX: Vec2 = Vec2::new(104.0, 101.0);
+pub const CONSULTA_SPAWN: Vec3 = Vec3::new(101.6, 0.0, 100.0);
 pub const ROOM_SPAWN: Vec3 = Vec3::new(TRUE_DOOR_X, 0.0, -3.0);
 
 // ---------------------------------------------------------------------------
@@ -285,6 +289,7 @@ fn build_level(
     build_bedroom(&mut b, &p, &mut materials, &mut images, shadows);
     build_kitchen(&mut b, &p, &mut materials, &mut images, shadows);
     build_exterior(&mut b, &p);
+    build_consulta(&mut b, &p, &mut materials, &mut images, shadows);
 
     // Volumen de niebla para los rayos de luz (solo en calidad alta).
     if *quality == Quality::High {
@@ -689,6 +694,203 @@ fn build_exterior(b: &mut Builder, p: &Palette) {
         let x = -0.5 + i as f32 * 3.0;
         b.model("tumbona_piscina", Vec3::new(x, -0.05, -19.2), PI, 1.0);
     }
+}
+
+// ---------------------------------------------------------------------------
+// La consulta de Adrián (prólogo)
+// ---------------------------------------------------------------------------
+
+fn build_consulta(
+    b: &mut Builder,
+    p: &Palette,
+    materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+    shadows: bool,
+) {
+    let (min, max, h) = (CONSULTA_MIN, CONSULTA_MAX, 3.0);
+    let dark_wood = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.24, 0.17, 0.12),
+        perceptual_roughness: 0.4,
+        ..default()
+    });
+    // Suelo, techo y paredes (la norte es una cristalera).
+    b.solid(Vec3::new(min.x, -0.1, min.y), Vec3::new(max.x, 0.0, max.y), &dark_wood);
+    b.solid(Vec3::new(min.x, h, min.y), Vec3::new(max.x, h + 0.1, max.y), &p.ceiling);
+    b.solid(Vec3::new(min.x - WALL, 0.0, min.y), Vec3::new(min.x, h, max.y), &p.wall);
+    b.solid(Vec3::new(max.x, 0.0, min.y), Vec3::new(max.x + WALL, h, max.y), &p.wall);
+    b.solid(Vec3::new(min.x - WALL, 0.0, max.y), Vec3::new(max.x + WALL, h, max.y + WALL), &p.wall);
+    let glass = b.solid(Vec3::new(min.x, 0.0, min.y - 0.04), Vec3::new(max.x, h, min.y), &p.glass);
+    b.commands.entity(glass).insert((
+        NotShadowCaster,
+        Interactable {
+            kind: InteractKind::Note(Beat::Window),
+            prompt: "Mirar",
+        },
+    ));
+    let mut x = min.x;
+    while x <= max.x + 0.01 {
+        b.prop(Vec3::new(x, h * 0.5, min.y + 0.03), Vec3::new(0.06, h, 0.08), &p.black_steel);
+        x += 2.0;
+    }
+    // La ciudad de noche, al otro lado del cristal.
+    let city = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(city_night())),
+        unlit: true,
+        fog_enabled: false,
+        ..default()
+    });
+    b.mesh(
+        Rectangle::new(34.0, 13.6),
+        &city,
+        Transform::from_xyz((min.x + max.x) * 0.5, 3.2, min.y - 9.0),
+    );
+
+    // El sillón de hipnosis, en el centro, mirando a la ventana. Elías duerme en él.
+    let chair = Vec3::new(98.4, 0.0, 97.6);
+    b.model("sillon_hipnosis", chair, 0.0, 1.0);
+    let chair_col = b.collider(chair + Vec3::new(-0.5, 0.0, -0.84), chair + Vec3::new(0.5, 1.0, 0.56));
+    b.commands.entity(chair_col).insert(Interactable {
+        kind: InteractKind::Note(Beat::Patient),
+        prompt: "Mirar",
+    });
+    let elias = b
+        .commands
+        .spawn((Transform::from_translation(chair + Vec3::new(0.0, 0.0, 0.06)), Visibility::default(), Name::new("Elías")))
+        .id();
+    let assets = b.assets;
+    crate::characters::spawn_model(
+        b.commands,
+        assets,
+        elias,
+        crate::characters::Model::Elias,
+        crate::characters::Animator::Seated,
+        0.0,
+    );
+
+    // El escritorio de cristal con el flexo encendido y el metrónomo.
+    let desk = Vec3::new(102.3, 0.0, 97.2);
+    b.model("escritorio_cristal", desk, 0.0, 1.0);
+    b.collider(desk + Vec3::new(-0.75, 0.0, -0.38), desk + Vec3::new(0.75, 0.76, 0.38));
+    crate::props::spawn(
+        b.commands,
+        b.assets,
+        "metronomo",
+        Transform::from_translation(desk + Vec3::new(-0.6, 0.75, 0.08)).with_rotation(Quat::from_rotation_y(0.5)),
+        crate::props::Prop {
+            metronome: true,
+            ..default()
+        },
+    );
+    let met = b.collider(desk + Vec3::new(-0.72, 0.75, -0.04), desk + Vec3::new(-0.48, 1.0, 0.2));
+    b.commands.entity(met).insert(Interactable {
+        kind: InteractKind::Metronome,
+        prompt: "Detener el metrónomo",
+    });
+    b.commands.spawn((
+        PointLight {
+            color: Color::srgb(1.0, 0.78, 0.5),
+            intensity: 900.0,
+            range: 7.0,
+            radius: 0.08,
+            shadow_maps_enabled: shadows,
+            ..default()
+        },
+        Transform::from_translation(desk + Vec3::new(0.55, 1.02, 0.12)),
+        Refuge { radius: 2.5 },
+        Flicker::new(900.0, 0.0),
+    ));
+
+    // Estanterías del suelo al techo: los libros, ordenados por color.
+    b.solid(Vec3::new(min.x, 0.0, min.y + 1.0), Vec3::new(min.x + 0.42, 2.6, max.y - 0.6), &dark_wood);
+    let shelf = b.collider(Vec3::new(min.x, 0.0, min.y + 1.0), Vec3::new(min.x + 0.5, 2.6, max.y - 0.6));
+    b.commands.entity(shelf).insert(Interactable {
+        kind: InteractKind::Note(Beat::Books),
+        prompt: "Mirar",
+    });
+    let shades: Vec<Handle<StandardMaterial>> = (0..10)
+        .map(|k| {
+            let t = k as f32 / 9.0;
+            materials.add(StandardMaterial {
+                base_color: Color::srgb(0.85 - 0.72 * t, 0.8 - 0.68 * t, 0.72 - 0.6 * t),
+                perceptual_roughness: 0.7,
+                ..default()
+            })
+        })
+        .collect();
+    for (row, y) in [0.32f32, 0.92, 1.52, 2.12].into_iter().enumerate() {
+        let mut z = min.y + 1.05;
+        let mut k = 0usize;
+        while z < max.y - 0.7 {
+            let width = 0.045 + 0.015 * (((k * 7 + row * 3) % 5) as f32 / 4.0);
+            let height = 0.24 + 0.06 * (((k * 3 + row) % 4) as f32 / 3.0);
+            let shade = &shades[(((z - min.y - 1.05) / (max.y - min.y - 1.75)) * 9.99) as usize];
+            b.prop(Vec3::new(min.x + 0.43 + 0.0, y + height * 0.5, z + width * 0.5), Vec3::new(0.24, height, width), shade);
+            z += width + 0.004;
+            k += 1;
+        }
+    }
+
+    // Lámpara de pie de lectura junto a los libros.
+    let reading = Vec3::new(min.x + 0.9, 0.0, max.y - 0.5);
+    b.model("lampara_pie", reading, 0.0, 1.0);
+    lamp_light(b, reading + Vec3::Y * 1.45, 1300.0, 2.2, shadows);
+
+    // La puerta de la consulta.
+    let door = door_visual(b, p, Vec3::new(max.x - 1.2, 0.0, max.y - 0.02), PI, DOOR_WIDTH, DOOR_HEIGHT);
+    b.commands.entity(door).insert(Interactable {
+        kind: InteractKind::Note(Beat::ConsultaDoor),
+        prompt: "Abrir",
+    });
+    // Luz de techo fría y tenue.
+    downlight(b, p, Vec3::new(100.0, h, 98.0), 1800.0, shadows);
+}
+
+/// La ciudad de noche: edificios oscuros con ventanas encendidas y algún piloto rojo.
+fn city_night() -> Image {
+    const W: usize = 320;
+    const H: usize = 128;
+    let mut data = vec![0u8; W * H * 4];
+    let hash = |a: usize, b: usize| -> f32 {
+        let x = (a as u32).wrapping_mul(374_761_393) ^ (b as u32).wrapping_mul(668_265_263);
+        let x = (x ^ (x >> 13)).wrapping_mul(1_274_126_177);
+        (x >> 8) as f32 / 16_777_216.0
+    };
+    for y in 0..H {
+        for x in 0..W {
+            // Cielo nocturno con resplandor naranja de la ciudad cerca del horizonte.
+            let t = y as f32 / H as f32;
+            let mut c = [(6.0 + 20.0 * t) as u8, (8.0 + 12.0 * t) as u8, (16.0 + 14.0 * t) as u8];
+            // Edificios: columnas de altura variable.
+            let col = x / 14;
+            let top = (H as f32 * (0.25 + 0.6 * hash(col, 1))) as usize;
+            if y > H - top {
+                c = [10, 11, 16];
+                // Ventanas.
+                if x % 14 > 2 && x % 14 < 12 && (x % 4) < 2 && (y % 5) < 2 {
+                    let lit = hash(x / 4 + col * 7, y / 5) > 0.72;
+                    if lit {
+                        c = [210, 180, 120];
+                    }
+                }
+                if y == H - top + 1 && x % 14 == 7 && hash(col, 9) > 0.6 {
+                    c = [220, 40, 30];
+                }
+            }
+            let i = ((H - 1 - y) * W + x) * 4;
+            data[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: W as u32,
+            height: H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
 }
 
 // ---------------------------------------------------------------------------

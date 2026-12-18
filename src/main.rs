@@ -28,6 +28,7 @@ mod level;
 mod lucidity;
 mod menu;
 mod player;
+mod prologue;
 mod props;
 mod residents;
 mod story;
@@ -109,6 +110,7 @@ fn main() {
             menu::MenuPlugin,
             characters::CharactersPlugin,
             props::PropsPlugin,
+            prologue::ProloguePlugin,
         ));
 
     if let Some(config) = capture {

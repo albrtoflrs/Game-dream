@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use bevy::{asset::io::embedded::EmbeddedAssetRegistry, prelude::*};
 
 /// Modelos disponibles.
-const MODELS: [(&str, &[u8]); 15] = [
+const MODELS: [(&str, &[u8]); 18] = [
     ("sofa_salon", include_bytes!("../assets/modelos/props/sofa_salon.glb")),
     ("mesa_centro_cristal", include_bytes!("../assets/modelos/props/mesa_centro_cristal.glb")),
     ("tele_crt_mueble", include_bytes!("../assets/modelos/props/tele_crt_mueble.glb")),
@@ -28,7 +28,14 @@ const MODELS: [(&str, &[u8]); 15] = [
     ("escalera_flotante", include_bytes!("../assets/modelos/props/escalera_flotante.glb")),
     ("farola", include_bytes!("../assets/modelos/props/farola.glb")),
     ("casa_exterior", include_bytes!("../assets/modelos/props/casa_exterior.glb")),
+    ("sillon_hipnosis", include_bytes!("../assets/modelos/props/sillon_hipnosis.glb")),
+    ("escritorio_cristal", include_bytes!("../assets/modelos/props/escritorio_cristal.glb")),
+    ("metronomo", include_bytes!("../assets/modelos/props/metronomo.glb")),
 ];
+
+/// El péndulo del metrónomo (oscila mientras dura el prólogo).
+#[derive(Component)]
+pub struct Pendulum;
 
 /// Un objeto 3D colocado en el escenario.
 #[derive(Component, Default)]
@@ -38,6 +45,8 @@ pub struct Prop {
     pub photo: Option<Handle<StandardMaterial>>,
     /// Es la tele del salón: su pantalla se enciende con la historia.
     pub tv: bool,
+    /// Es el metrónomo: su péndulo oscila.
+    pub metronome: bool,
 }
 
 pub struct PropsPlugin;
@@ -49,7 +58,7 @@ impl Plugin for PropsPlugin {
             let path = format!("modelos/props/{name}.glb");
             registry.insert_asset(PathBuf::from(&path), Path::new(&path), bytes);
         }
-        app.add_systems(Update, prepare_props);
+        app.add_systems(Update, (prepare_props, swing_pendulum));
     }
 }
 
@@ -95,6 +104,14 @@ fn prepare_props(
             }
             String::new()
         };
+        // El péndulo del metrónomo: el nodo "pendulo" del glTF.
+        if prop.metronome {
+            for e in children.iter_descendants(root) {
+                if names.get(e).is_ok_and(|n| n.as_str() == "pendulo") {
+                    commands.entity(e).insert(Pendulum);
+                }
+            }
+        }
         for e in mesh_entities {
             let Ok(handle) = meshes.get(e) else { continue };
             let name = node_name(e);
@@ -127,5 +144,21 @@ fn prepare_props(
             }
         }
         prop.prepared = true;
+    }
+}
+
+/// El péndulo oscila a 60 golpes por minuto mientras el metrónomo está en marcha.
+fn swing_pendulum(
+    time: Res<Time>,
+    prologue: Option<Res<crate::prologue::Prologue>>,
+    mut pendulums: Query<&mut Transform, With<Pendulum>>,
+    mut angle: Local<f32>,
+) {
+    let running = prologue.is_some_and(|p| p.metronome_running());
+    let target = if running { 0.42 * (time.elapsed_secs() * std::f32::consts::PI).sin() } else { 0.0 };
+    *angle += (target - *angle) * (1.0 - (-10.0 * time.delta_secs()).exp());
+    for mut tf in &mut pendulums {
+        // Leve inclinación hacia atrás del modelo + el vaivén.
+        tf.rotation = Quat::from_rotation_x(0.12) * Quat::from_rotation_z(*angle);
     }
 }

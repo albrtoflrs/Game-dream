@@ -83,6 +83,14 @@ CHARACTERS = {
         iris=(0.45, 0.5, 0.42), brows=(0.14, 0.1, 0.07), smile=1.0, keys=True,
         dark_circles=0.0, part=None, watch=False, cloth=True,
     ),
+    "elias": dict(
+        height=1.78, male=1.0, age=0.0, thin=1.0, tall=0.0, neck_stretch=0.0, mannequin=False,
+        skin=(0.74, 0.62, 0.56), suit=(0.42, 0.5, 0.6), trousers=(0.55, 0.48, 0.36), shirt=(0.42, 0.5, 0.6),
+        tie=None, gloves=(0.74, 0.62, 0.56), shoes=(0.85, 0.85, 0.83), hair=(0.03, 0.025, 0.022),
+        iris=(0.2, 0.15, 0.12), brows=(0.05, 0.04, 0.035), smile=0.0, keys=False,
+        dark_circles=0.3, part=-0.025, watch=False, cloth=False,
+        jacket=False, checks=True, eyes_closed=True, wristband=True,
+    ),
     "residente": dict(
         height=1.80, male=0.5, age=0.0, thin=0.4, tall=0.2, neck_stretch=0.0, mannequin=True,
         skin=(0.80, 0.76, 0.70), suit=None, shirt=None, tie=None, gloves=None, shoes=None, hair=None,
@@ -521,7 +529,7 @@ def build(name, cfg):
         v_bottom = collar_y - 0.24
         chest_z = jpos("spine02____head")[2]
         for i, p in enumerate(V):
-            if mat_of[i] == "suit" and v_bottom < p[1] < collar_y + 0.01 and N[i][2] > 0.25 and p[2] > chest_z:
+            if cfg.get("jacket", True) and mat_of[i] == "suit" and v_bottom < p[1] < collar_y + 0.01 and N[i][2] > 0.25 and p[2] > chest_z:
                 half = 0.075 * (p[1] - v_bottom) / (collar_y - v_bottom)
                 if abs(p[0]) < half:
                     mat_of[i] = "tie" if cfg["tie"] and abs(p[0]) < 0.014 and p[1] < collar_y - 0.01 else "shirt"
@@ -564,7 +572,12 @@ def build(name, cfg):
         offs[groove] -= 0.003
     offs[mat_of == "skin"] = 0.0
     offs[mat_of == "shirt"] = np.maximum(offs[mat_of == "shirt"], 0.005)
-    if not cfg["mannequin"]:
+    if not cfg["mannequin"] and not cfg.get("jacket", True):
+        # Camisa (sin chaqueta): tela más fina pegada al cuerpo; pantalón algo holgado.
+        offs[mat_of == "suit"] *= 0.45
+        legs = mat_of == "trousers"
+        offs[legs] += 0.004
+    if not cfg["mannequin"] and cfg.get("jacket", True):
         # Faldón de la chaqueta: se separa de la cadera.
         waist_y = pelvis_y + 0.1
         skirt = (mat_of == "suit") & (V[:, 1] < waist_y)
@@ -649,7 +662,7 @@ def build(name, cfg):
     # Colores de vértice: albedo continuo (mezcla de zonas) x detalles.
     mann = cfg["mannequin"]
     zone_color = {
-        "skin": cfg["skin"], "suit": cfg["suit"] or cfg["skin"], "trousers": cfg["suit"] or cfg["skin"],
+        "skin": cfg["skin"], "suit": cfg["suit"] or cfg["skin"], "trousers": cfg.get("trousers") or cfg["suit"] or cfg["skin"],
         "shirt": cfg["shirt"] or cfg["skin"], "tie": cfg["tie"] or cfg["skin"], "gloves": cfg["gloves"] or cfg["skin"],
         "shoes": cfg["shoes"] or cfg["skin"], "hair": cfg["hair"] or cfg["skin"],
     }
@@ -695,17 +708,33 @@ def build(name, cfg):
         # Pliegue en el borde del cuello de la camisa.
         crease = (vzone == "neck") & (np.abs(V[:, 1] - collar_y) < 0.004)
         C[crease] *= 0.6
+        jacket = cfg.get("jacket", True)
+        # Camisa de cuadros (Elías): líneas finas en dos direcciones sobre la tela.
+        if cfg.get("checks"):
+            cloth = (mat_of == "suit") | (vzone == "neck") & (mat_of == "shirt")
+            gx = np.abs(np.sin(V[:, 0] * 105.0))
+            gy = np.abs(np.sin(V[:, 1] * 105.0))
+            lines = np.maximum(np.clip((gx - 0.9) * 10, 0, 1), np.clip((gy - 0.9) * 10, 0, 1))
+            C[cloth] *= (1 - 0.35 * lines[cloth])[:, None]
+            C[cloth] *= np.array([1.0, 1.0, 1.05])
+        # Pulsera de hospital en la muñeca izquierda.
+        if cfg.get("wristband"):
+            w0, w1 = jpos("wrist.L____head"), jpos("lowerarm02.L____head")
+            axis = (w0 - w1) / np.linalg.norm(w0 - w1)
+            d = V - (w0 - axis * 0.035)
+            band = (np.abs(d @ axis) < 0.009) & (np.linalg.norm(d - np.outer(d @ axis, axis), axis=1) < 0.06)
+            A[band] = np.array([0.95, 0.95, 0.93])
         # Línea del bajo de la chaqueta (sombra donde acaba la tela).
-        jacket_bottom = pelvis_y - 0.11
+        jacket_bottom = pelvis_y - 0.11 if jacket else -1.0
         hem = (mat_of == "suit") & (V[:, 1] < jacket_bottom + 0.012)
         C[hem] *= 0.45
         # Abertura de la chaqueta: una línea por el centro, de la "V" al bajo.
-        opening = (mat_of == "suit") & (V[:, 2] > jpos("spine02____head")[2]) & (np.abs(V[:, 0]) < 0.005) \
+        opening = jacket & (mat_of == "suit") & (V[:, 2] > jpos("spine02____head")[2]) & (np.abs(V[:, 0]) < 0.005) \
             & (V[:, 1] < collar_y - 0.24) & (N[:, 2] > 0.3)
         C[opening] *= 0.5
         # Solapas: un trazo oscuro a lo largo de los bordes de la "V".
         v_bottom = collar_y - 0.24
-        for i, p in enumerate(V):
+        for i, p in enumerate(V if jacket else []):
             if mat_of[i] in ("suit", "shirt") and v_bottom - 0.02 < p[1] < collar_y and p[2] > chest_z and N[i][2] > 0.2:
                 half = 0.075 * max(0.0, (p[1] - v_bottom)) / (collar_y - v_bottom)
                 edge = abs(abs(p[0]) - half)
@@ -723,6 +752,7 @@ def build(name, cfg):
         half = 0.075 * np.clip((V[:, 1] - vb) / (collar_y - vb), 0, 1)
         shirt_w = smoothstep(half + 0.0025, half - 0.0025, np.abs(V[:, 0])) * smoothstep(vb - 0.005, vb + 0.01, V[:, 1]) * front_chest
         shirt_w *= ind[:, kinds.index("suit")] + (ind[:, kinds.index("shirt")] if "shirt" in kinds else 0)
+        shirt_w *= 1.0 if jacket else 0.0
         A = A * (1 - shirt_w[:, None]) + shirt_w[:, None] * np.array(cfg["shirt"])
         if cfg["tie"]:
             tie_w = smoothstep(0.016, 0.011, np.abs(V[:, 0])) * smoothstep(vb, vb + 0.02, V[:, 1]) * smoothstep(collar_y + 0.005, collar_y - 0.015, V[:, 1]) * front_chest
@@ -826,7 +856,9 @@ def build(name, cfg):
                 for loop in f.loops:
                     d = (loop.vert.co - c).normalized()
                     ang = math.acos(max(-1.0, min(1.0, -d.y)))  # 0 = mirando al frente (-Y en Blender)
-                    if ang < 0.26:
+                    if cfg.get("eyes_closed"):
+                        col = tuple(x * 0.92 for x in cfg["skin"])
+                    elif ang < 0.26:
                         col = (0.008, 0.008, 0.008)
                     elif ang < 0.62:
                         col = tuple(x * 0.55 for x in cfg["iris"])

@@ -37,6 +37,8 @@ pub enum InteractKind {
     Key,
     /// Examinar algo: dispara un momento del guion.
     Note(crate::story::Beat),
+    /// El metrónomo de la consulta: detenerlo lleva a la mente de Elías.
+    Metronome,
 }
 
 /// Objeto que desaparece al cogerlo.
@@ -172,6 +174,7 @@ fn interact(
     loop_state: Res<LoopState>,
     mut story: MessageWriter<StoryEvent>,
     mut commands: Commands,
+    prologue: Option<ResMut<crate::prologue::Prologue>>,
 ) {
     if !input.interact {
         return;
@@ -200,6 +203,14 @@ fn interact(
         }
         InteractKind::Note(beat) => {
             story.write(StoryEvent(beat));
+        }
+        InteractKind::Metronome => {
+            if let Some(mut prologue) = prologue {
+                if prologue.metronome_running() {
+                    prologue.stop_metronome();
+                    story.write(StoryEvent(Beat::StopMetronome));
+                }
+            }
         }
         InteractKind::Key => {
             story.write(StoryEvent(Beat::KeyFound));

@@ -43,12 +43,16 @@ Para regenerar la versión web: `herramientas/compilar_web.sh` (genera `web/dist
 
 ## Cómo se juega (recorrido del prototipo)
 
-1. Empiezas en el **recibidor**. La puerta principal no se abre.
+0. **Prólogo, la consulta:** Elías duerme en el sillón de hipnosis. Explora la consulta y, cuando
+   quieras, **detén el metrónomo** del escritorio para entrar en su mente.
+1. Despiertas en el **recibidor**. La puerta principal no se abre (hay una llave sobre la consola).
 2. Entras en el **pasillo**. La puerta se cierra de golpe a tu espalda.
 3. El pasillo **no termina**: se repite. Cada vuelta cambia algo (se apagan luces, se tuercen los
    cuadros, aparece una puerta que no estaba).
 4. A partir de la 2.ª vuelta, usa la **Lente** (clic derecho) mirando las puertas: una de ellas es real.
 5. El **salón**: los Residentes solo se mueven cuando no los miras. La lámpara cálida es tu refugio.
+   Desde el salón se llega al **dormitorio de Elías** (oeste) y a la **cocina** (este); junto a la
+   cristalera está la escalera que no lleva a ninguna parte.
 6. Enciende la **tele**.
 
 ## Controles

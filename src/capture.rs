@@ -80,6 +80,12 @@ fn all_shots() -> Vec<Shot> {
     };
     vec![
         Shot {
+            name: "000-consulta",
+            feet: Vec3::new(101.2, 0.0, 99.6),
+            look_at: Vec3::new(97.6, 0.9, 97.0),
+            ..base
+        },
+        Shot {
             name: "01-recibidor",
             feet: Vec3::new(0.6, 0.0, 7.4),
             look_at: Vec3::new(0.0, 1.3, 0.0),

@@ -38,6 +38,12 @@ pub enum Beat {
     SevenLocks,
     ScaleModel,
     KeyFound,
+    StopMetronome,
+    EnterMind,
+    Books,
+    Window,
+    Patient,
+    ConsultaDoor,
     EnterBedroom,
     EnterKitchen,
     Drawings,
@@ -145,10 +151,44 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
         match beat {
             Beat::Start => {
                 if n.first(beat) {
+                    n.title = Some(("PRÓLOGO", "La consulta", 5.0));
+                    n.say(2.0, line("P0_ADRIAN_0001", "ADRIÁN", "Elías. Vas a oír el metrónomo. Cuenta conmigo, de cuatro en cuatro.", 4.5));
+                    n.say(0.6, line("P0_ELIAS_0001", "ELÍAS (DORMIDO)", "…la casa… está ordenando la casa…", 3.5));
+                    n.say(0.6, line("P0_ADRIAN_0002", "ADRIÁN", "Bien. Ya está dentro. Ahora me toca a mí.", 3.5));
+                    n.hint("Explora la consulta. Cuando estés listo, detén el metrónomo del escritorio.");
+                }
+            }
+            Beat::StopMetronome => {
+                if n.first(beat) {
+                    n.say(0.0, line("P0_ADRIAN_0003", "ADRIÁN", "Uno. Dos. Tres. Cuatro.", 2.2));
+                }
+            }
+            Beat::EnterMind => {
+                if n.first(beat) {
                     n.title = Some(("CAPÍTULO 1", "La casa que respira", 6.0));
                     n.say(2.5, line("C1_ADRIAN_0001", "ADRIÁN", "Cuatro respiraciones. Cuatro pasos. Ya estoy dentro.", 4.5));
                     n.say(0.5, line("C1_ADRIAN_0002", "ADRIÁN", "Elías, ¿me oyes? Voy a buscar la salida. Tú solo respira.", 4.5));
                     n.hint("WASD: moverse · Ratón: mirar · Mayús: correr · H: controles");
+                }
+            }
+            Beat::Books => {
+                if n.cooled(beat, 5.0) {
+                    n.say(0.0, line("P0_ADRIAN_0010", "ADRIÁN", "Por colores. Del más claro al más oscuro. Así no hay que pensar dónde va cada uno.", 4.5));
+                }
+            }
+            Beat::Window => {
+                if n.cooled(beat, 5.0) {
+                    n.say(0.0, line("P0_ADRIAN_0011", "ADRIÁN", "Sigue lloviendo. La ciudad no duerme. Él, sí.", 3.5));
+                }
+            }
+            Beat::Patient => {
+                if n.cooled(beat, 5.0) {
+                    n.say(0.0, line("P0_ADRIAN_0012", "ADRIÁN", "Veintisiete años. Tres ingresos. Nadie ha conseguido entrar. Yo voy a salir.", 4.5));
+                }
+            }
+            Beat::ConsultaDoor => {
+                if n.cooled(beat, 4.0) {
+                    n.say(0.0, line("P0_ADRIAN_0013", "ADRIÁN", "Todavía no. Primero, él.", 2.5));
                 }
             }
             Beat::DoorSlam => {

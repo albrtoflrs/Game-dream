@@ -17,7 +17,6 @@ use crate::{
     GameState,
     hud::UiFonts,
     input::LookSettings,
-    level::PLAYER_SPAWN,
     player::{HALF_HEIGHT, Motor, Player},
     touch::TouchState,
 };
@@ -100,7 +99,7 @@ impl Plugin for MenuPlugin {
         )
         .add_systems(OnEnter(GameState::Paused), mark_dirty)
         .add_systems(OnEnter(GameState::Start), mark_dirty)
-        .add_systems(OnExit(GameState::Start), place_player_at_spawn);
+        ;
     }
 }
 
@@ -544,10 +543,3 @@ fn stage_menu_actor(mut players: Query<(&mut Transform, &mut Motor), With<Player
     }
 }
 
-fn place_player_at_spawn(mut players: Query<(&mut Transform, &mut Motor), With<Player>>) {
-    for (mut tf, mut motor) in &mut players {
-        tf.translation = PLAYER_SPAWN + Vec3::Y * (HALF_HEIGHT + 0.02);
-        tf.rotation = Quat::IDENTITY;
-        motor.velocity = Vec3::ZERO;
-    }
-}

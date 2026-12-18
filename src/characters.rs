@@ -25,6 +25,7 @@ pub enum Model {
     Adrian,
     Tenant,
     Resident,
+    Elias,
 }
 
 impl Model {
@@ -33,6 +34,7 @@ impl Model {
             Model::Adrian => "embedded://modelos/adrian.glb",
             Model::Tenant => "embedded://modelos/inquilino.glb",
             Model::Resident => "embedded://modelos/residente.glb",
+            Model::Elias => "embedded://modelos/elias.glb",
         }
     }
 }
@@ -46,6 +48,8 @@ pub enum Animator {
     Frozen { seed: u32 },
     /// El Inquilino: endereza un cuadro con una mano, la cabeza vuelta hacia ti.
     Tenant,
+    /// Sentado y dormido (Elías en el sillón de hipnosis), respirando despacio.
+    Seated,
 }
 
 /// Raíz de un personaje dentro de su entidad (el modelo cuelga de aquí).
@@ -119,6 +123,7 @@ impl Plugin for CharactersPlugin {
             ("modelos/adrian.glb", include_bytes!("../assets/modelos/adrian.glb").as_slice()),
             ("modelos/inquilino.glb", include_bytes!("../assets/modelos/inquilino.glb").as_slice()),
             ("modelos/residente.glb", include_bytes!("../assets/modelos/residente.glb").as_slice()),
+            ("modelos/elias.glb", include_bytes!("../assets/modelos/elias.glb").as_slice()),
         ] {
             registry.insert_asset(PathBuf::from(name), Path::new(name), bytes);
         }
@@ -364,6 +369,30 @@ fn pose_frozen(bones: &HashMap<&'static str, Bone>, seed: u32) -> Pose {
     p
 }
 
+/// Sentado en un sillón reclinado, dormido: brazos en los reposabrazos, cabeza caída.
+fn pose_seated(bones: &HashMap<&'static str, Bone>, t: f32) -> Pose {
+    let mut p = Pose::default();
+    arms_down(&mut p, bones, 0.18);
+    // Muslos hacia delante y rodillas dobladas (pies sobre el reposapiés).
+    p.add("upperleg.L", rot_x(-1.35));
+    p.add("upperleg.R", rot_x(-1.35));
+    p.add("lowerleg.L", rot_x(0.75));
+    p.add("lowerleg.R", rot_x(0.75));
+    // Antebrazos apoyados hacia delante.
+    p.add("upperarm.L", rot_x(-0.45));
+    p.add("upperarm.R", rot_x(-0.45));
+    p.add("lowerarm.L", rot_x(-0.8));
+    p.add("lowerarm.R", rot_x(-0.8));
+    // Recostado en el respaldo, respiración lenta y la cabeza ladeada.
+    let breath = (t * 0.8).sin() * 0.02;
+    p.add("spine05", rot_x(-0.32));
+    p.add("spine02", rot_x(breath));
+    p.add("neck", rot_x(-0.1));
+    p.add("head", Quat::from_rotation_z(0.22) * rot_x(0.12));
+    p.lift = -0.43;
+    p
+}
+
 fn pose_tenant(bones: &HashMap<&'static str, Bone>, t: f32) -> Pose {
     let mut p = Pose::default();
     arms_down(&mut p, bones, 0.06);
@@ -402,6 +431,11 @@ fn animate_rigs(
             // La semilla del Residente cambia cada vez que se mueve sin ser visto.
             Animator::Frozen { seed } => pose_frozen(&bones, seed),
             Animator::Tenant => pose_tenant(&bones, t),
+            Animator::Seated => {
+                let pose = pose_seated(&bones, t);
+                root_tf.translation.y = pose.lift;
+                pose
+            }
         };
         // Transiciones suaves: cada hueso se acerca a su rotación objetivo.
         let k = 1.0 - (-14.0 * dt).exp();
