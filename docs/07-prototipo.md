@@ -8,7 +8,13 @@ texturas, se sustituyen las cajas y todo lo demás sigue funcionando.
 
 El prototipo funciona **en el navegador del teléfono** (Chrome en Android, Safari en iPhone), sin
 instalar nada. Ábrelo desde el artefacto **"La casa que respira"** en claude.ai, pon el móvil en
-horizontal y toca **Iniciar partida**. La primera carga descarga unos 32 MB.
+horizontal y toca **Iniciar partida**.
+
+**Carga por partes:** primero se descarga el motor del juego (unos 27 MB) y el menú aparece en
+cuanto está listo. Los modelos 3D (personajes y objetos, unos 6 MB) llegan después, por separado;
+mientras tanto la primera opción del menú dice **"Cargando la casa… X %"** y se activa sola al
+terminar. Los modelos se guardan en `web/dist/datos/` como `.glb.json` (el servidor del artefacto
+no sirve archivos `.glb`); ver `src/carga.rs`.
 
 **Controles táctiles:**
 - **Mitad izquierda:** joystick (aparece donde pones el dedo). Llévalo al borde para correr.

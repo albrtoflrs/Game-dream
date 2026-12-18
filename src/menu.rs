@@ -15,6 +15,7 @@ use bevy::{
 
 use crate::{
     GameState,
+    carga::Loading,
     hud::UiFonts,
     input::LookSettings,
     player::{HALF_HEIGHT, Motor, Player},
@@ -93,13 +94,28 @@ impl Plugin for MenuPlugin {
             Update,
             (
                 stage_menu_actor.run_if(in_state(GameState::Start)),
-                (rebuild_items, navigate, style_items, show_menu).chain(),
+                (follow_loading, rebuild_items, navigate, style_items, show_menu).chain(),
             )
                 .run_if(not(resource_exists::<crate::capture::CaptureConfig>)),
         )
         .add_systems(OnEnter(GameState::Paused), mark_dirty)
         .add_systems(OnEnter(GameState::Start), mark_dirty)
         ;
+    }
+}
+
+/// Rehace el menú mientras avanza la carga, y selecciona "Iniciar partida" al acabar.
+fn follow_loading(mut menu: ResMut<MenuState>, loading: Res<Loading>, mut shown: Local<Option<u32>>) {
+    if !loading.is_changed() {
+        return;
+    }
+    let percent = if loading.ready() { 100 } else { loading.percent() };
+    if *shown != Some(percent) {
+        *shown = Some(percent);
+        menu.dirty = true;
+        if loading.ready() && menu.screen == Screen::Main {
+            menu.selected = 0;
+        }
     }
 }
 
@@ -186,7 +202,13 @@ fn spawn_menu(mut commands: Commands, fonts: Res<UiFonts>) {
 }
 
 /// Qué opciones hay en cada pantalla.
-fn items_for(state: GameState, screen: Screen, look: &LookSettings, fullscreen: bool) -> Vec<(String, Action, bool)> {
+fn items_for(
+    state: GameState,
+    screen: Screen,
+    look: &LookSettings,
+    fullscreen: bool,
+    loading: &Loading,
+) -> Vec<(String, Action, bool)> {
     let web = cfg!(target_arch = "wasm32");
     let full = if fullscreen { "Salir de pantalla completa" } else { "Pantalla completa" };
     let mut items: Vec<(String, Action, bool)> = match (state, screen) {
@@ -207,7 +229,12 @@ fn items_for(state: GameState, screen: Screen, look: &LookSettings, fullscreen: 
             (full.into(), Action::Fullscreen, true),
         ],
         (_, Screen::Main) => vec![
-            ("Iniciar partida".into(), Action::Start, true),
+            if loading.ready() {
+                ("Iniciar partida".into(), Action::Start, true)
+            } else {
+                // Los modelos aún se están descargando (carga por partes).
+                (format!("Cargando la casa… {} %", loading.percent()), Action::Start, false)
+            },
             // Aún no hay partidas guardadas.
             ("Continuar".into(), Action::Continue, false),
             ("Ajustes".into(), Action::Settings, true),
@@ -260,6 +287,7 @@ fn rebuild_items(
     look: Res<LookSettings>,
     touch: Res<TouchState>,
     fonts: Res<UiFonts>,
+    loading: Res<Loading>,
     windows: Query<&Window, With<PrimaryWindow>>,
     lists: Query<(Entity, Option<&Children>), With<MenuList>>,
     mut title: Query<&mut Text, (With<MenuTitle>, Without<MenuTagline>)>,
@@ -271,7 +299,7 @@ fn rebuild_items(
     menu.dirty = false;
     let state = *state.get();
     let fullscreen = windows.single().is_ok_and(|w| !matches!(w.mode, WindowMode::Windowed));
-    let items = items_for(state, menu.screen, &look, fullscreen);
+    let items = items_for(state, menu.screen, &look, fullscreen, &loading);
     menu.selected = menu.selected.min(items.len().saturating_sub(1));
 
     let (t, tag) = texts_for(state, menu.screen, touch.active);

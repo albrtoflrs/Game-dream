@@ -1,18 +1,16 @@
 //! Personajes 3D (generados con `herramientas/personajes/construir_personajes.py`)
 //! y su animación procedural.
 //!
-//! Los modelos van incrustados en el ejecutable (también en la versión web), así
-//! que no hay que descargar nada más. No traen animaciones: se animan por código
+//! Los modelos se cargan aparte, desde `datos://` (ver `carga.rs`). No traen animaciones: se animan por código
 //! moviendo los huesos (caminar, correr, agacharse, respirar, gestos con el reloj).
 //! Cuando haya animaciones de captura de movimiento, se sustituye `pose_*`.
 
 use std::{
     collections::HashMap,
     f32::consts::{PI, TAU},
-    path::{Path, PathBuf},
 };
 
-use bevy::{asset::io::embedded::EmbeddedAssetRegistry, prelude::*};
+use bevy::prelude::*;
 
 use crate::{
     lucidity::Lucidity,
@@ -31,10 +29,10 @@ pub enum Model {
 impl Model {
     fn path(self) -> &'static str {
         match self {
-            Model::Adrian => "embedded://modelos/adrian.glb",
-            Model::Tenant => "embedded://modelos/inquilino.glb",
-            Model::Resident => "embedded://modelos/residente.glb",
-            Model::Elias => "embedded://modelos/elias.glb",
+            Model::Adrian => "datos://modelos/adrian.glb",
+            Model::Tenant => "datos://modelos/inquilino.glb",
+            Model::Resident => "datos://modelos/residente.glb",
+            Model::Elias => "datos://modelos/elias.glb",
         }
     }
 }
@@ -118,15 +116,6 @@ pub struct CharactersPlugin;
 
 impl Plugin for CharactersPlugin {
     fn build(&self, app: &mut App) {
-        let registry = app.world_mut().resource_mut::<EmbeddedAssetRegistry>();
-        for (name, bytes) in [
-            ("modelos/adrian.glb", include_bytes!("../assets/modelos/adrian.glb").as_slice()),
-            ("modelos/inquilino.glb", include_bytes!("../assets/modelos/inquilino.glb").as_slice()),
-            ("modelos/residente.glb", include_bytes!("../assets/modelos/residente.glb").as_slice()),
-            ("modelos/elias.glb", include_bytes!("../assets/modelos/elias.glb").as_slice()),
-        ] {
-            registry.insert_asset(PathBuf::from(name), Path::new(name), bytes);
-        }
         app.add_systems(
             Update,
             (bind_rigs, animate_rigs)

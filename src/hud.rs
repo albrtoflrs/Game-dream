@@ -68,11 +68,9 @@ struct StickKnob;
 struct RotateHint;
 
 /// Tipografías: Inter (por defecto, textos), Saira Condensed (rótulos y menús,
-/// fina y condensada) y Cormorant Garamond (detalles).
+/// fina y condensada).
 #[derive(Resource)]
 pub struct UiFonts {
-    #[allow(dead_code)]
-    pub serif: Handle<Font>,
     pub condensed: Handle<Font>,
     pub condensed_light: Handle<Font>,
 }
@@ -111,11 +109,9 @@ fn load_assets(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, mut imag
     // Sustituye la fuente por defecto de Bevy (que no tiene tildes).
     let _ = fonts.insert(&Handle::<Font>::default(), inter);
     let mut load = |bytes: &[u8]| fonts.add(Font::from_bytes(bytes.to_vec()));
-    let serif = load(include_bytes!("../assets/fuentes/CormorantGaramond.ttf"));
     let condensed = load(include_bytes!("../assets/fuentes/SairaCondensed-Regular.ttf"));
     let condensed_light = load(include_bytes!("../assets/fuentes/SairaCondensed-Light.ttf"));
     commands.insert_resource(UiFonts {
-        serif,
         condensed,
         condensed_light,
     });

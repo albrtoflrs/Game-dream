@@ -18,4 +18,11 @@ wasm-bindgen --target web --no-typescript --out-dir web/dist --out-name game_dre
 # Copia comprimida: el navegador la descomprime al vuelo (descarga ~3 veces menor).
 gzip -9 -k -c web/dist/game_dream_bg.wasm > web/dist/game_dream_bg.wasm.gz
 cp web/index.html web/dist/
+# Carga por partes: cada modelo 3D se sirve aparte, como web/dist/datos/<ruta>.glb.json
+# (una cadena JSON con el binario en base64; el servidor del artefacto no sirve .glb).
+(cd assets && find modelos -name '*.glb') | while read -r modelo; do
+  mkdir -p "web/dist/datos/$(dirname "$modelo")"
+  { printf '"'; base64 -w0 "assets/$modelo"; printf '"'; } > "web/dist/datos/$modelo.json"
+done
+du -sh web/dist/datos
 ls -la web/dist

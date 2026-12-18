@@ -1,37 +1,13 @@
 //! Objetos 3D del escenario (`assets/modelos/props/`).
 //!
 //! Modelados a partir de las imágenes de referencia de `generadas/tanda2`
-//! (ver `subidas/investigacion/LEEME.md`). Van incrustados en el ejecutable,
-//! como los personajes. Al cargarse se ajustan:
+//! (ver `subidas/investigacion/LEEME.md`). Se cargan aparte, desde `datos://`
+//! (ver `carga.rs`). Al cargarse se ajustan:
 //! - El cristal por transmisión (que WebGL2 no admite) pasa a cristal translúcido.
 //! - La foto de los retratos se sustituye por la foto familiar del juego.
 //! - La pantalla de la tele se marca para que pueda encenderse.
 
-use std::path::{Path, PathBuf};
-
-use bevy::{asset::io::embedded::EmbeddedAssetRegistry, prelude::*};
-
-/// Modelos disponibles.
-const MODELS: [(&str, &[u8]); 18] = [
-    ("sofa_salon", include_bytes!("../assets/modelos/props/sofa_salon.glb")),
-    ("mesa_centro_cristal", include_bytes!("../assets/modelos/props/mesa_centro_cristal.glb")),
-    ("tele_crt_mueble", include_bytes!("../assets/modelos/props/tele_crt_mueble.glb")),
-    ("lampara_pie", include_bytes!("../assets/modelos/props/lampara_pie.glb")),
-    ("maqueta_casa", include_bytes!("../assets/modelos/props/maqueta_casa.glb")),
-    ("tumbona_piscina", include_bytes!("../assets/modelos/props/tumbona_piscina.glb")),
-    ("puerta_siete_cerraduras", include_bytes!("../assets/modelos/props/puerta_siete_cerraduras.glb")),
-    ("retrato_familiar", include_bytes!("../assets/modelos/props/retrato_familiar.glb")),
-    ("llave_etiqueta", include_bytes!("../assets/modelos/props/llave_etiqueta.glb")),
-    ("reloj_bolsillo", include_bytes!("../assets/modelos/props/reloj_bolsillo.glb")),
-    ("cama_nino", include_bytes!("../assets/modelos/props/cama_nino.glb")),
-    ("isla_cocina", include_bytes!("../assets/modelos/props/isla_cocina.glb")),
-    ("escalera_flotante", include_bytes!("../assets/modelos/props/escalera_flotante.glb")),
-    ("farola", include_bytes!("../assets/modelos/props/farola.glb")),
-    ("casa_exterior", include_bytes!("../assets/modelos/props/casa_exterior.glb")),
-    ("sillon_hipnosis", include_bytes!("../assets/modelos/props/sillon_hipnosis.glb")),
-    ("escritorio_cristal", include_bytes!("../assets/modelos/props/escritorio_cristal.glb")),
-    ("metronomo", include_bytes!("../assets/modelos/props/metronomo.glb")),
-];
+use bevy::prelude::*;
 
 /// El péndulo del metrónomo (oscila mientras dura el prólogo).
 #[derive(Component)]
@@ -53,18 +29,13 @@ pub struct PropsPlugin;
 
 impl Plugin for PropsPlugin {
     fn build(&self, app: &mut App) {
-        let registry = app.world_mut().resource_mut::<EmbeddedAssetRegistry>();
-        for (name, bytes) in MODELS {
-            let path = format!("modelos/props/{name}.glb");
-            registry.insert_asset(PathBuf::from(&path), Path::new(&path), bytes);
-        }
         app.add_systems(Update, (prepare_props, swing_pendulum));
     }
 }
 
 /// Crea un objeto 3D. Los modelos miran hacia -Z y tienen el origen a ras de suelo.
 pub fn spawn(commands: &mut Commands, assets: &AssetServer, name: &str, transform: Transform, prop: Prop) -> Entity {
-    let handle = assets.load(GltfAssetLabel::Scene(0).from_asset(format!("embedded://modelos/props/{name}.glb")));
+    let handle = assets.load(GltfAssetLabel::Scene(0).from_asset(crate::carga::path(&format!("modelos/props/{name}.glb"))));
     commands
         .spawn((prop, WorldAssetRoot(handle), transform, Visibility::default()))
         .id()

@@ -14,10 +14,12 @@
 //! - `story`:       subtítulos, textos y momentos de guion.
 //! - `hud`:         interfaz mínima.
 //! - `touch`:       controles táctiles para móvil.
+//! - `carga`:       carga por partes de los modelos 3D (origen `datos://`).
 //! - `capture`:     modo de capturas automáticas para revisar el aspecto visual.
 
 mod camera;
 mod capture;
+mod carga;
 mod characters;
 mod corridor;
 mod hud;
@@ -88,8 +90,10 @@ fn main() {
             brightness: 9.0,
             ..default()
         })
-        .insert_resource(quality)
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+        .insert_resource(quality);
+    // El origen `datos://` (modelos que se cargan aparte) va antes que el motor.
+    carga::register_source(&mut app);
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(window(resolution)),
             ..default()
         }))
@@ -111,7 +115,8 @@ fn main() {
             characters::CharactersPlugin,
             props::PropsPlugin,
             prologue::ProloguePlugin,
-        ));
+        ))
+        .add_plugins(carga::LoadingPlugin);
 
     if let Some(config) = capture {
         app.insert_resource(config).add_plugins(capture::CapturePlugin);
