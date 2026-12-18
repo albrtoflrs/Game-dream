@@ -28,6 +28,24 @@ no sirve archivos `.glb`); ver `src/carga.rs`.
 
 Para regenerar la versión web: `herramientas/compilar_web.sh` (genera `web/dist`).
 
+## Instalar en Android (APK)
+
+Cada vez que se suben cambios a GitHub, **GitHub Actions** compila una versión nativa para Android
+(`.github/workflows/android.yml`) y la deja en la release **«android-prueba»** del repositorio.
+
+1. En el móvil, abre la página del repositorio en GitHub → **Releases** → **Android · versión de prueba**.
+2. Descarga **`La-casa-que-respira.apk`** y ábrelo.
+3. Si Android lo pide, permite **«instalar aplicaciones desconocidas»** para el navegador o el
+   gestor de archivos. Las versiones nuevas se instalan encima de la anterior (misma firma).
+
+Requisitos: teléfono de 64 bits (arm64) con Android 9 o superior. Se juega en horizontal y a
+pantalla completa, con los mismos controles táctiles que en la web. La firma (`android/casa-prueba.keystore`,
+contraseña `android`) es **de prueba y no es secreta**: para publicar en Google Play hará falta una
+firma propia guardada como secreto.
+
+Cómo se monta: `android/` es un crate que arranca el juego con `NativeActivity` (sin código Java);
+`cargo ndk` compila `libcasa.so` y Gradle lo empaqueta con los modelos de `assets/`.
+
 ## Qué incluye
 
 | Sistema | Estado |
