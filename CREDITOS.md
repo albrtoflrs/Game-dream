@@ -7,3 +7,6 @@
 - **Saira Condensed** (Omnibus-Type) — SIL Open Font License 1.1 · `assets/fuentes/OFL-SairaCondensed.txt`
 - **Cormorant Garamond** (Christian Thalmann) — SIL Open Font License 1.1 · `assets/fuentes/OFL-CormorantGaramond.txt`
 - **Imágenes de referencia y arte conceptual** (`generadas/`) — creadas por el autor del proyecto con IA de imagen.
+- **Objetos del escenario** (`assets/modelos/props/`: sofá, mesa de cristal, tele con mueble, lámpara de pie,
+  maqueta, tumbona, puerta de las siete cerraduras, retrato, llave con etiqueta, reloj de bolsillo) — modelados
+  para el proyecto a partir de las imágenes de referencia; se generan con `herramientas/props/construir_props.py`.

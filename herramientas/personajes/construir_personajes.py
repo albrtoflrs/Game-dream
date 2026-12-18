@@ -74,7 +74,7 @@ CHARACTERS = {
         skin=(0.80, 0.68, 0.61), suit=(0.055, 0.065, 0.12), shirt=(0.9, 0.9, 0.88), tie=None,
         gloves=(0.93, 0.93, 0.91), shoes=(0.02, 0.02, 0.022), hair=(0.025, 0.022, 0.02),
         iris=(0.52, 0.57, 0.6), brows=(0.06, 0.05, 0.045), smile=0.0, keys=False,
-        dark_circles=0.35, part=0.03, watch=True, cloth=False,
+        dark_circles=0.35, part=0.03, watch=False, cloth=False,
     ),
     "inquilino": dict(
         height=2.05, male=1.0, age=0.0, thin=0.8, tall=1.0, neck_stretch=0.02, mannequin=False,

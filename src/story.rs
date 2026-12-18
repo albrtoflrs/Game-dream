@@ -35,6 +35,9 @@ pub enum Beat {
     LowLucidity,
     TenantSeen,
     TenantGone,
+    SevenLocks,
+    ScaleModel,
+    KeyFound,
 }
 
 #[derive(Message, Debug, Clone, Copy)]
@@ -249,6 +252,20 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
                 if n.first(beat) {
                     n.say(0.4, line("C1_VOZ_0003", "VOZ (SUSURRO)", "Todo en su sitio.", 2.8));
                 }
+            }
+            Beat::SevenLocks => {
+                if n.cooled(beat, 4.0) {
+                    n.say(0.0, line("C1_ADRIAN_0090", "ADRIÁN", "Siete cerraduras. Todas cerradas. Todas por dentro.", 3.8));
+                }
+            }
+            Beat::ScaleModel => {
+                if n.cooled(beat, 5.0) {
+                    n.say(0.0, line("C1_ADRIAN_0091", "ADRIÁN", "La casa. Una maqueta de la casa, hasta el último interruptor. Él la diseñó.", 4.5));
+                }
+            }
+            Beat::KeyFound => {
+                n.say(0.0, line("C1_ADRIAN_0092", "ADRIÁN", "Una llave. En la etiqueta, a mano: «SALÓN».", 3.8));
+                n.hint("Las llaves con etiqueta abren lo que la casa guarda.");
             }
             Beat::Collapse => {}
             Beat::WakeUp => {

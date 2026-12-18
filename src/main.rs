@@ -28,6 +28,7 @@ mod level;
 mod lucidity;
 mod menu;
 mod player;
+mod props;
 mod residents;
 mod story;
 mod touch;
@@ -107,6 +108,7 @@ fn main() {
             touch::TouchPlugin,
             menu::MenuPlugin,
             characters::CharactersPlugin,
+            props::PropsPlugin,
         ));
 
     if let Some(config) = capture {

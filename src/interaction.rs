@@ -29,7 +29,17 @@ pub enum InteractKind {
     /// Puerta principal de la casa.
     FrontDoor,
     Television,
+    /// La puerta de las siete cerraduras.
+    SevenLocks,
+    /// La maqueta de la casa.
+    ScaleModel,
+    /// La llave con etiqueta.
+    Key,
 }
+
+/// Objeto que desaparece al cogerlo.
+#[derive(Component)]
+pub struct Pickup;
 
 #[derive(Component)]
 pub struct Interactable {
@@ -159,6 +169,7 @@ fn interact(
     mut doors: Query<&mut Door>,
     loop_state: Res<LoopState>,
     mut story: MessageWriter<StoryEvent>,
+    mut commands: Commands,
 ) {
     if !input.interact {
         return;
@@ -178,6 +189,16 @@ fn interact(
         }
         InteractKind::Television => {
             story.write(StoryEvent(Beat::Television));
+        }
+        InteractKind::SevenLocks => {
+            story.write(StoryEvent(Beat::SevenLocks));
+        }
+        InteractKind::ScaleModel => {
+            story.write(StoryEvent(Beat::ScaleModel));
+        }
+        InteractKind::Key => {
+            story.write(StoryEvent(Beat::KeyFound));
+            commands.entity(entity).despawn();
         }
         InteractKind::RealDoor => {
             let Ok(panel) = panels.get(entity) else { return };

@@ -158,6 +158,7 @@ fn bind_rigs(
     transforms: Query<&Transform>,
     players: Query<&Children, With<Player>>,
     watch: Query<Entity, With<WatchLight>>,
+    assets: Res<AssetServer>,
 ) {
     for (rig_entity, mut rig) in &mut rigs {
         if rig.bones.is_some() {
@@ -209,6 +210,17 @@ fn bind_rigs(
             if let (Ok(light), true) = (watch.single(), players.iter().any(|c| c.contains(&rig_entity))) {
                 commands.entity(found["hand.R"]).add_child(light);
                 commands.entity(light).insert(Transform::from_xyz(0.0, 0.08, 0.06));
+                // El reloj de bolsillo de plata, en la palma de la mano derecha.
+                let watch_model = crate::props::spawn(
+                    &mut commands,
+                    &assets,
+                    "reloj_bolsillo",
+                    Transform::from_xyz(0.0, 0.07, 0.025)
+                        .with_rotation(Quat::from_rotation_x(-1.2))
+                        .with_scale(Vec3::splat(0.9)),
+                    crate::props::Prop::default(),
+                );
+                commands.entity(found["hand.R"]).add_child(watch_model);
             }
         }
         rig.bones = Some(bones);
