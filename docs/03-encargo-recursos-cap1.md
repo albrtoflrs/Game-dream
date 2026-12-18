@@ -5,6 +5,9 @@
 > principios de los 2000**, criaturas **limpias e inquietantes** y personajes **fuera de lo normal con
 > rasgos obsesivo-compulsivos**. Ver `04-direccion-de-arte.md`.
 
+> **¿Usas Nano Banana?** Copia los prompts ya completos de `05-prompts-nanobanana.md`,
+> que además explica cómo mantener a los personajes y el estilo con imágenes de referencia.
+
 Este documento dice **exactamente** qué recursos necesito, cuántos, con qué nombre de archivo y,
 cuando toque usar IA de imagen, **el prompt listo para copiar**.
 

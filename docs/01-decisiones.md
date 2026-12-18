@@ -19,6 +19,7 @@ Cada decisión tomada queda aquí con su fecha. Si algo cambia, se tacha y se a�
 | 2026-12-18 | Criaturas | **Limpias e inquietantes** (maniquíes, caras sin rasgos, sonrisas perfectas) | Sin sangre ni suciedad al principio |
 | 2026-12-18 | Evolución visual | **El estilo se degrada con la salud mental de Elías**, como el avance de una enfermedad | Tabla por capítulos en `04-direccion-de-arte.md` |
 | 2026-12-18 | Personajes | **Personas inquietantes, fuera de lo normal, con rasgos obsesivo-compulsivos** | Rediseñados Adrián y el Inquilino (ya no tiene cerradura en la cara) |
+| 2026-12-18 | Generador de imágenes | **Nano Banana** (Gemini) | Prompts adaptados en `05-prompts-nanobanana.md` |
 | 2026-12-18 | Armas (provisional) | ~~Atizador~~ → **palo de golf**, revólver del padre y poderes con el reloj | Pendiente del diseño del combate |
 
 ## Preguntas abiertas que surgen del combate completo
