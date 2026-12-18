@@ -1,6 +1,8 @@
 # Guía para buscar y entregar recursos
 
 Esta guía explica **qué buscar, dónde, en qué formato y cómo entregármelo**.
+> **La lista detallada de lo que necesito, con prompts para IA, está en `03-encargo-recursos-cap1.md`.**
+
 Vamos por fases: primero solo lo necesario para la **rebanada vertical del Capítulo 1**
 (*La casa que respira*). No hace falta conseguirlo todo de golpe.
 
