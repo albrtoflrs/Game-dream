@@ -119,6 +119,18 @@ fn spawn_camera(mut commands: Commands, quality: Res<Quality>) {
             ..default()
         },
     ));
+    // Luz de relleno suave que acompaña a la cámara: separa a los personajes del
+    // fondo oscuro (sobre todo en la pantalla pequeña del móvil).
+    camera.with_child((
+        PointLight {
+            color: Color::srgb(0.75, 0.82, 1.0),
+            intensity: 55.0,
+            range: 7.0,
+            radius: 0.5,
+            ..default()
+        },
+        Transform::from_xyz(0.3, 0.4, 0.2),
+    ));
     match *quality {
         Quality::High => {
             camera.insert((

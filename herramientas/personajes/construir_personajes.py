@@ -23,6 +23,7 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Euler, Vector
+from mathutils.bvhtree import BVHTree
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 MH = ARGS[0] if ARGS else "makehuman"
@@ -73,21 +74,39 @@ CHARACTERS = {
         skin=(0.80, 0.68, 0.61), suit=(0.055, 0.065, 0.12), shirt=(0.9, 0.9, 0.88), tie=None,
         gloves=(0.93, 0.93, 0.91), shoes=(0.02, 0.02, 0.022), hair=(0.025, 0.022, 0.02),
         iris=(0.52, 0.57, 0.6), brows=(0.06, 0.05, 0.045), smile=0.0, keys=False,
-        dark_circles=0.35,
+        dark_circles=0.35, part=0.03, watch=True, cloth=False,
     ),
     "inquilino": dict(
         height=2.05, male=1.0, age=0.0, thin=0.8, tall=1.0, neck_stretch=0.02, mannequin=False,
         skin=(0.82, 0.71, 0.63), suit=(0.55, 0.47, 0.34), shirt=(0.93, 0.92, 0.89), tie=(0.3, 0.2, 0.12),
         gloves=(0.94, 0.94, 0.92), shoes=(0.02, 0.02, 0.02), hair=(0.12, 0.08, 0.055),
         iris=(0.45, 0.5, 0.42), brows=(0.14, 0.1, 0.07), smile=1.0, keys=True,
-        dark_circles=0.0,
+        dark_circles=0.0, part=None, watch=False, cloth=True,
     ),
     "residente": dict(
         height=1.80, male=0.5, age=0.0, thin=0.4, tall=0.2, neck_stretch=0.0, mannequin=True,
         skin=(0.80, 0.76, 0.70), suit=None, shirt=None, tie=None, gloves=None, shoes=None, hair=None,
         iris=None, brows=None, smile=0.0, keys=False, dark_circles=0.0,
+        part=None, watch=False, cloth=False,
     ),
 }
+
+# Imágenes de referencia para pintar la textura (coordenadas en píxeles de cada imagen).
+# face: hoja de expresiones (ojo derecho del personaje = izquierdo en la imagen, ojo izquierdo, boca).
+# body: hoja de vistas (centro de la vista de frente, de la de espalda y alturas de cabeza, ojos,
+#       base del cuello, entrepierna y suelo).
+REFS_DIR = os.path.join("generadas", "tanda1")
+REFS = {
+    "adrian": dict(
+        face=("P01-adrian-cara.jpg", (150, 225), (228, 225), (190, 302)),
+        body=("P01-adrian-hoja.jpg", 194, 840, dict(top=97, eyes=130, collar=180, crotch=370, floor=700)),
+    ),
+    "inquilino": dict(
+        face=("P04-inquilino-cara.jpg", (256, 186), (308, 186), (283, 236)),
+        body=("P04-inquilino-hoja.jpg", 197, 840, dict(top=92, eyes=127, collar=172, crotch=360, floor=698)),
+    ),
+}
+TEX_SIZE = 1024
 
 # Inflado de cada zona (metros): el grosor de la ropa.
 INFLATE = {"torso": 0.017, "arm": 0.013, "hips": 0.016, "leg": 0.013, "foot": 0.010, "hand": 0.002,
@@ -98,16 +117,165 @@ INFLATE = {"torso": 0.017, "arm": 0.013, "hips": 0.016, "leg": 0.013, "foot": 0.
 # Lectura de MakeHuman
 # ---------------------------------------------------------------------------
 def read_obj(path):
-    verts, uv, faces, group = [], [], [], None
+    verts, uvs, faces, group = [], [], [], None
     for line in open(path, encoding="utf-8", errors="replace"):
         if line.startswith("v "):
             verts.append([float(x) for x in line.split()[1:4]])
+        elif line.startswith("vt "):
+            uvs.append([float(x) for x in line.split()[1:3]])
         elif line.startswith("g "):
             group = line.split()[1]
         elif line.startswith("f "):
-            idx = [int(p.split("/")[0]) - 1 for p in line.split()[1:]]
-            faces.append((group, idx))
-    return np.array(verts, dtype=np.float64), faces
+            parts = [p.split("/") for p in line.split()[1:]]
+            idx = [int(p[0]) - 1 for p in parts]
+            uv = [int(p[1]) - 1 if len(p) > 1 and p[1] else -1 for p in parts]
+            faces.append((group, idx, uv))
+    return np.array(verts, dtype=np.float64), np.array(uvs, dtype=np.float64), faces
+
+
+def load_image(path):
+    """Imagen como matriz (alto, ancho, 3) en sRGB, con la fila 0 arriba."""
+    img = bpy.data.images.load(os.path.abspath(path))
+    w, h = img.size
+    px = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    return px.reshape(h, w, 4)[::-1, :, :3].copy()
+
+
+def to_srgb(c):
+    c = np.clip(c, 0, 1)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
+
+
+def bake_reference_texture(name, V, N, F, FUV, UV, vzone, lin_color, ao, eye_l, eye_r, eye_y, mouth_y, collar_y, crotch_y, height):
+    """Pinta una textura proyectando las imágenes de referencia sobre el modelo.
+
+    Para cada píxel de la textura se busca el punto del cuerpo que le corresponde
+    (rasterizando los triángulos en el espacio UV) y se toma su color de la vista
+    de frente, de espalda o de la cara, según hacia dónde mire. Lo que las imágenes
+    no cubren bien (brazos, manos, costados) conserva el color calculado.
+    """
+    ref = REFS[name]
+    face_img = load_image(os.path.join(REFS_DIR, ref["face"][0]))
+    body_img = load_image(os.path.join(REFS_DIR, ref["body"][0]))
+    _, eye_r_px, eye_l_px, mouth_px = ref["face"]
+    _, cx_front, cx_back, lm = ref["body"]
+    bg = body_img[8, 8]
+    # Máscara de la figura, recortada unos píxeles para no tomar color del fondo ni del contorno.
+    mask = np.linalg.norm(body_img - bg, axis=2) > 0.06
+    for _ in range(4):
+        mask = mask & np.roll(mask, 1, 0) & np.roll(mask, -1, 0) & np.roll(mask, 1, 1) & np.roll(mask, -1, 1)
+
+    # Cara: escala horizontal por la distancia entre ojos, vertical por ojos-boca.
+    face_mid = np.array([(eye_r_px[0] + eye_l_px[0]) / 2, (eye_r_px[1] + eye_l_px[1]) / 2])
+    sx_face = (eye_l_px[0] - eye_r_px[0]) / abs(eye_l[0] - eye_r[0])
+    sy_face = (mouth_px[1] - face_mid[1]) / (eye_y - mouth_y)
+    # Cuerpo: alturas por tramos (suelo, entrepierna, cuello, ojos, cabeza).
+    model_y = np.array([0.0, crotch_y, collar_y, eye_y, height])
+    image_y = np.array([lm["floor"], lm["crotch"], lm["collar"], lm["eyes"], lm["top"]], dtype=float)
+    s_body = (lm["floor"] - lm["top"]) / height
+
+    def sample(img, u, v):
+        h, w, _ = img.shape
+        ui = np.clip(np.round(u).astype(int), 0, w - 1)
+        vi = np.clip(np.round(v).astype(int), 0, h - 1)
+        return img[vi, ui]
+
+    def smoothstep(a, b, x):
+        t = np.clip((x - a) / (b - a), 0, 1)
+        return t * t * (3 - 2 * t)
+
+    S = TEX_SIZE
+    tex = np.zeros((S, S, 3), dtype=np.float32)
+    filled = np.zeros((S, S), dtype=bool)
+    proc = to_srgb(lin_color)
+    for f, fu in zip(F, FUV):
+        if min(fu) < 0:
+            continue
+        tris = [(0, 1, 2)] + ([(0, 2, 3)] if len(f) == 4 else [])
+        zones = [vzone[i] for i in f]
+        zone = max(set(zones), key=zones.count)
+        for a, b, c in tris:
+            vi = [f[a], f[b], f[c]]
+            uv = UV[[fu[a], fu[b], fu[c]]] * [S, S]
+            uv[:, 1] = S - uv[:, 1]
+            x0, y0 = np.floor(uv.min(axis=0)).astype(int)
+            x1, y1 = np.ceil(uv.max(axis=0)).astype(int)
+            x0, y0 = max(x0, 0), max(y0, 0)
+            x1, y1 = min(x1, S - 1), min(y1, S - 1)
+            if x1 < x0 or y1 < y0:
+                continue
+            gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+            p0, p1, p2 = uv
+            d = (p1[1] - p2[1]) * (p0[0] - p2[0]) + (p2[0] - p1[0]) * (p0[1] - p2[1])
+            if abs(d) < 1e-12:
+                continue
+            l0 = ((p1[1] - p2[1]) * (gx - p2[0]) + (p2[0] - p1[0]) * (gy - p2[1])) / d
+            l1 = ((p2[1] - p0[1]) * (gx - p2[0]) + (p0[0] - p2[0]) * (gy - p2[1])) / d
+            l2 = 1 - l0 - l1
+            inside = (l0 >= -0.02) & (l1 >= -0.02) & (l2 >= -0.02)
+            if not inside.any():
+                continue
+            L = np.stack([l0[inside], l1[inside], l2[inside]], axis=1)
+            P = L @ V[vi]
+            Nn = L @ N[vi]
+            Nn /= np.linalg.norm(Nn, axis=1, keepdims=True) + 1e-9
+            base = L @ proc[vi]
+            occ = L @ ao[vi]
+            col = base.copy()
+            if zone in ("head",):
+                u = face_mid[0] + P[:, 0] * sx_face
+                v = face_mid[1] - (P[:, 1] - eye_y) * sy_face
+                w = smoothstep(0.2, 0.6, Nn[:, 2])
+                c_face = sample(face_img, u, v)
+                col = col * (1 - w[:, None]) + c_face * w[:, None]
+                # Nuca: de la vista de espalda.
+                wb = smoothstep(0.15, 0.5, -Nn[:, 2])
+                vb = np.interp(P[:, 1], model_y, image_y)
+                c_back = sample(body_img, cx_back - P[:, 0] * s_body, vb)
+                col = col * (1 - wb[:, None]) + c_back * wb[:, None]
+            elif zone in ("neck", "torso", "hips", "leg"):
+                vb = np.interp(P[:, 1], model_y, image_y)
+                wf = smoothstep(0.2, 0.55, Nn[:, 2])
+                wb = smoothstep(0.2, 0.55, -Nn[:, 2])
+                uf, ub = cx_front + P[:, 0] * s_body, cx_back - P[:, 0] * s_body
+                c_f = sample(body_img, uf, vb)
+                c_b = sample(body_img, ub, vb)
+                # Si cae en el fondo o en el contorno de la figura, no se usa.
+                wf *= sample(mask[..., None].astype(np.float32), uf, vb)[:, 0]
+                wb *= sample(mask[..., None].astype(np.float32), ub, vb)[:, 0]
+                col = col * (1 - wf[:, None]) + c_f * wf[:, None]
+                col = col * (1 - wb[:, None]) + c_b * wb[:, None]
+            # La oclusión ambiental se aplica suave: las imágenes ya traen su sombreado.
+            col *= (0.7 + 0.3 * np.clip(occ, 0, 1))[:, None]
+            ys, xs = np.nonzero(inside)
+            tex[ys + y0, xs + x0] = col
+            filled[ys + y0, xs + x0] = True
+    # Rellena los huecos entre islas UV para que no se vean costuras al filtrar.
+    for _ in range(6):
+        empty = ~filled
+        if not empty.any():
+            break
+        acc = np.zeros_like(tex)
+        cnt = np.zeros((S, S), dtype=np.float32)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            sh = np.roll(np.roll(tex, dy, 0), dx, 1)
+            shf = np.roll(np.roll(filled, dy, 0), dx, 1)
+            acc += sh * shf[..., None]
+            cnt += shf
+        grow = empty & (cnt > 0)
+        tex[grow] = acc[grow] / cnt[grow][:, None]
+        filled |= grow
+    img = bpy.data.images.new(name + "_tex", S, S, alpha=False)
+    rgba = np.concatenate([tex[::-1], np.ones((S, S, 1), dtype=np.float32)], axis=2)
+    img.pixels.foreach_set(rgba.ravel())
+    img.file_format = "JPEG"
+    img.filepath_raw = os.path.abspath(os.path.join(OUT, f"{name}_textura.jpg"))
+    os.makedirs(OUT, exist_ok=True)
+    scene_settings = bpy.context.scene.render.image_settings
+    scene_settings.quality = 88
+    img.save()
+    return img
 
 
 def read_target(path):
@@ -168,7 +336,7 @@ def curl_fingers(verts, skel, weights_src):
 # Construcción
 # ---------------------------------------------------------------------------
 def build(name, cfg):
-    verts, faces = read_obj(os.path.join(MH, "base.obj"))
+    verts, uvs, faces = read_obj(os.path.join(MH, "base.obj"))
     skel = json.load(open(os.path.join(MH, "default.mhskel")))
     weights_src = json.load(open(os.path.join(MH, "default_weights.mhw")))["weights"]
 
@@ -181,7 +349,7 @@ def build(name, cfg):
 
     # De decímetros a metros; pies en el suelo, centrado.
     verts *= 0.1
-    body_ids = sorted({i for g, f in faces if g == "body" for i in f})
+    body_ids = sorted({i for g, f, _ in faces if g == "body" for i in f})
     body = verts[body_ids]
     verts[:, 1] -= body[:, 1].min()
     verts[:, 0] -= (body[:, 0].min() + body[:, 0].max()) * 0.5
@@ -222,11 +390,12 @@ def build(name, cfg):
             W[vi, k] += w
 
     # Solo la malla del cuerpo (y los ojos, que se añaden después).
-    used = sorted({i for g, f in faces if g == "body" for i in f})
+    used = sorted({i for g, f, _ in faces if g == "body" for i in f})
     remap = {old: new for new, old in enumerate(used)}
     V = verts[used].copy()
     Wb = W[used]
-    F = [[remap[i] for i in f] for g, f in faces if g == "body"]
+    F = [[remap[i] for i in f] for g, f, _ in faces if g == "body"]
+    FUV = [uv for g, f, uv in faces if g == "body"]
 
     # Zona dominante de cada vértice.
     zone_w = {}
@@ -323,7 +492,11 @@ def build(name, cfg):
 
     # Inflado de la ropa, suavizado para que no haya escalones.
     offs = np.array([INFLATE[z] if not cfg["mannequin"] else 0.0 for z in vzone])
-    offs[mat_of == "hair"] = 0.007
+    hair_v = mat_of == "hair"
+    offs[hair_v] = 0.006 + 0.008 * np.clip((V[hair_v, 1] - eye_y - 0.05) / 0.06, 0, 1)
+    if cfg.get("part") is not None:
+        groove = hair_v & (np.abs(V[:, 0] - cfg["part"]) < 0.004) & (V[:, 1] > eye_y + 0.06)
+        offs[groove] -= 0.003
     offs[mat_of == "skin"] = 0.0
     offs[mat_of == "shirt"] = np.maximum(offs[mat_of == "shirt"], 0.005)
     if not cfg["mannequin"]:
@@ -366,6 +539,48 @@ def build(name, cfg):
                     newV[i] = V[i] * 0.3 + V[n].mean(axis=0) * 0.7
             V = newV
 
+    # Residentes: juntas de maniquí (aros finos en las articulaciones).
+    seams = np.zeros(len(V), dtype=bool)
+    if cfg["mannequin"]:
+        rings = [("neck01____head", "neck01____tail", 0.09)]
+        for sd in ("L", "R"):
+            rings += [(f"upperarm01.{sd}____head", f"upperarm01.{sd}____tail", 0.08),
+                      (f"lowerarm01.{sd}____head", f"lowerarm01.{sd}____tail", 0.06),
+                      (f"wrist.{sd}____head", f"wrist.{sd}____tail", 0.05),
+                      (f"upperleg01.{sd}____head", f"upperleg01.{sd}____tail", 0.1),
+                      (f"lowerleg01.{sd}____head", f"lowerleg01.{sd}____tail", 0.08),
+                      (f"foot.{sd}____head", f"foot.{sd}____tail", 0.07)]
+        rings.append(("spine03____head", "spine03____tail", 0.2))
+        for h, t, radius in rings:
+            c0, c1 = jpos(h), jpos(t)
+            axis = (c1 - c0) / (np.linalg.norm(c1 - c0) + 1e-9)
+            d = V - c0
+            along = d @ axis
+            radial = np.linalg.norm(d - np.outer(along, axis), axis=1)
+            seams |= (np.abs(along) < 0.0035) & (radial < radius)
+
+    # Oclusión ambiental: 24 rayos por vértice; cuantos más chocan con el cuerpo
+    # a menos de 15 cm, más oscuro (axilas, cuello, entre las piernas, pliegues).
+    tree = BVHTree.FromPolygons([tuple(p) for p in V], F)
+    rng = np.random.default_rng(7)
+    dirs = rng.normal(size=(24, 3))
+    dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+    AO = np.ones(len(V))
+    for i in range(len(V)):
+        n = N[i]
+        hits = 0
+        total = 0
+        origin = Vector(V[i] + n * 0.002)
+        for d in dirs:
+            if d @ n < 0:
+                d = -d
+            total += 1
+            loc, _, _, _ = tree.ray_cast(origin, Vector(d), 0.15)
+            if loc is not None:
+                hits += 1
+        AO[i] = 1.0 - hits / max(total, 1)
+    AO = smooth_field(AO, 2)
+
     # Colores de vértice: albedo continuo (mezcla de zonas) x detalles.
     mann = cfg["mannequin"]
     zone_color = {
@@ -374,7 +589,8 @@ def build(name, cfg):
         "shoes": cfg["shoes"] or cfg["skin"], "hair": cfg["hair"] or cfg["skin"],
     }
     A = ind @ np.array([zone_color[k] for k in kinds])
-    C = np.ones((len(V), 3))
+    C = np.ones((len(V), 3)) * (0.35 + 0.65 * np.clip(AO, 0, 1) ** 0.9)[:, None]
+    C[seams] *= 0.5
     if not cfg["mannequin"]:
         oris = np.zeros(len(V))
         for b, lst in weights_src.items():
@@ -397,9 +613,23 @@ def build(name, cfg):
             r = np.linalg.norm(d[:, :2], axis=1)
             socket = front & (r < 0.026)
             C[socket] *= (0.82 + 0.18 * np.clip(r[socket] / 0.026, 0, 1))[:, None]
+            # Línea de pestañas: oscura arriba, más suave abajo.
+            rim = front & (r > 0.0105) & (r < 0.0128) & (vzone == "head")
+            C[rim & (d[:, 1] > -0.001)] *= 0.5
+            C[rim & (d[:, 1] <= -0.001)] *= 0.82
             cheek = front & (d[:, 1] < -0.03) & (d[:, 1] > -0.055) & (np.abs(d[:, 0]) < 0.03) & (vzone == "head")
             C[cheek] *= 0.9
         chest_z = jpos("spine02____head")[2]
+        # Pelo: mechones peinados hacia atrás (líneas finas) y la raya.
+        hv = np.where(ind[:, kinds.index("hair")] > 0.5)[0] if "hair" in kinds else np.array([], int)
+        strands = 0.84 + 0.16 * (0.5 + 0.5 * np.sin(V[hv, 0] * 430 + 3.0 * np.sin(V[hv, 2] * 70)))
+        C[hv] *= strands[:, None]
+        if cfg.get("part") is not None:
+            line = (np.abs(V[hv, 0] - cfg["part"]) < 0.0025) & (V[hv, 1] > eye_y + 0.06)
+            C[hv[line]] *= 0.45
+        # Pliegue en el borde del cuello de la camisa.
+        crease = (vzone == "neck") & (np.abs(V[:, 1] - collar_y) < 0.004)
+        C[crease] *= 0.6
         # Línea del bajo de la chaqueta (sombra donde acaba la tela).
         jacket_bottom = pelvis_y - 0.11
         hem = (mat_of == "suit") & (V[:, 1] < jacket_bottom + 0.012)
@@ -440,6 +670,23 @@ def build(name, cfg):
                 V[i][1] += 0.004 * cfg["smile"] * min(1.0, (abs(dx) / 0.025) ** 2)
                 V[i][0] += 0.0015 * cfg["smile"] * np.sign(dx)
 
+    # Textura pintada con las imágenes de referencia (Adrián y el Inquilino).
+    tex_image = None
+    if name in REFS:
+        oris_w = np.zeros(len(V))
+        for b, lst in weights_src.items():
+            if b.startswith("oris"):
+                for vi, w in lst:
+                    if vi in remap:
+                        oris_w[remap[vi]] += w
+        mouth_y = float((V[:, 1] * oris_w).sum() / (oris_w.sum() + 1e-9))
+        ao_full = np.clip(AO, 0, 1)
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        tex_image = bake_reference_texture(
+            name, V, N, F, FUV, uvs, vzone, A * C, ao_full, eye_l, eye_r, eye_y, mouth_y,
+            collar_y, pelvis_y - 0.085, cfg["height"],
+        )
+
     palette = {
         "skin": (cfg["skin"], 0.75 if mann else 0.55, 0.0),
         "suit": (cfg["suit"] or cfg["skin"], 0.72, 0.0),
@@ -455,7 +702,8 @@ def build(name, cfg):
     PALETTE_OF = lambda m: palette[m]
 
     # ------------------------------------------------------------------ Blender
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if tex_image is None:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
     to_b = lambda p: Vector((p[0], -p[2], p[1]))  # Y-arriba (MakeHuman/glTF) -> Z-arriba (Blender)
 
     mesh = bpy.data.meshes.new(name)
@@ -466,22 +714,28 @@ def build(name, cfg):
     names_mat = ["skin", "suit", "trousers", "shirt", "tie", "gloves", "shoes", "hair", "eyes", "keys"]
     # Clases de material: lo que cambia entre ellas es el brillo, no el color.
     CLASS = {"skin": "skin", "suit": "fabric", "trousers": "fabric", "shirt": "fabric", "tie": "fabric",
-             "gloves": "fabric", "shoes": "shoes", "hair": "hair", "eyes": "eyes", "keys": "keys"}
+             "gloves": "fabric", "shoes": "shoes", "hair": "hair", "eyes": "eyes", "keys": "keys", "metal": "keys"}
     classes = ["skin", "fabric", "shoes", "hair", "eyes", "keys"]
-    for f in F:
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    for f, fu in zip(F, FUV):
         try:
             face = bm.faces.new([bverts[i] for i in f])
         except ValueError:
             continue
+        for loop, k in zip(face.loops, fu):
+            if k >= 0:
+                loop[uv_layer].uv = (uvs[k][0], uvs[k][1])
         counts = {}
         for i in f:
             counts[mat_of[i]] = counts.get(mat_of[i], 0) + 1
         face.material_index = classes.index(CLASS[max(counts, key=counts.get)])
         face.smooth = True
     col_layer = bm.loops.layers.float_color.new("Col")
+    TEXTURED = {"skin", "fabric", "hair"} if tex_image is not None else set()
     for face in bm.faces:
+        textured = classes[face.material_index] in TEXTURED
         for loop in face.loops:
-            c = C[loop.vert.index] * A[loop.vert.index]
+            c = np.ones(3) if textured else C[loop.vert.index] * A[loop.vert.index]
             loop[col_layer] = (*np.clip(c, 0, 1.0).tolist(), 1.0)
 
     extra_groups = []  # (vértices nuevos, hueso)
@@ -489,7 +743,7 @@ def build(name, cfg):
     if not cfg["mannequin"]:
         for eye in (eye_l, eye_r):
             r = 0.0124
-            c = to_b(eye + np.array([0, 0, 0.0015]))
+            c = to_b(eye + np.array([0, 0, 0.0004]))
             ret = bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=14, radius=r)
             ev = ret["verts"]
             for v in ev:
@@ -501,12 +755,12 @@ def build(name, cfg):
                 for loop in f.loops:
                     d = (loop.vert.co - c).normalized()
                     ang = math.acos(max(-1.0, min(1.0, -d.y)))  # 0 = mirando al frente (-Y en Blender)
-                    if ang < 0.2:
-                        col = (0.01, 0.01, 0.01)
-                    elif ang < 0.5:
-                        col = cfg["iris"]
+                    if ang < 0.26:
+                        col = (0.008, 0.008, 0.008)
+                    elif ang < 0.62:
+                        col = tuple(x * 0.55 for x in cfg["iris"])
                     else:
-                        col = (0.8, 0.78, 0.74)
+                        col = (0.5, 0.48, 0.45)
                     loop[col_layer] = (*col, 1.0)
             extra_groups.append((ev, "head"))
 
@@ -532,6 +786,33 @@ def build(name, cfg):
                     loop[col_layer] = (0.72, 0.58, 0.3, 1)
         extra_groups.append((kv, "pelvis.R"))
 
+    def paint(vs, mat_class, color):
+        for v in vs:
+            for f in v.link_faces:
+                f.material_index = classes.index(mat_class)
+                for loop in f.loops:
+                    loop[col_layer] = (*color, 1.0)
+
+    # Reloj de bolsillo de plata en la palma de la mano derecha de Adrián.
+    if cfg.get("watch"):
+        palm = (jpos("wrist.R____tail") * 0.55 + jpos("finger3-1.R____head") * 0.45) + np.array([0.0, -0.022, 0.0])
+        ret = bmesh.ops.create_cone(bm, cap_ends=True, segments=16, radius1=0.021, radius2=0.021, depth=0.007)
+        wv = list(ret["verts"])
+        for v in wv:
+            v.co = Vector((v.co.x, v.co.y, v.co.z)) + to_b(palm)
+        paint(wv, "keys", (0.88, 0.88, 0.9))
+        extra_groups.append((wv, "hand.R"))
+
+    # Trapo blanco colgando de la mano izquierda del Inquilino.
+    if cfg.get("cloth"):
+        palm = (jpos("wrist.L____tail") * 0.5 + jpos("finger3-1.L____head") * 0.5) + np.array([0.0, -0.03, 0.0])
+        ret = bmesh.ops.create_cube(bm, size=1.0)
+        cv = list(ret["verts"])
+        for v in cv:
+            v.co = Vector((v.co.x * 0.11, v.co.y * 0.012, v.co.z * 0.2)) + to_b(palm) + Vector((0, 0, -0.1))
+        paint(cv, "fabric", (0.9, 0.9, 0.87))
+        extra_groups.append((cv, "hand.L"))
+
     bm.verts.index_update()
     extra_groups = [([v.index for v in vlist], bone) for vlist, bone in extra_groups]
     bm.to_mesh(mesh)
@@ -539,23 +820,30 @@ def build(name, cfg):
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
 
-    def material(mname, color, rough=0.6, metal=0.0):
+    def material(mname, color, rough=0.6, metal=0.0, image=None):
         m = bpy.data.materials.new(mname)
         m.use_nodes = True
         bsdf = m.node_tree.nodes["Principled BSDF"]
         bsdf.inputs["Base Color"].default_value = (*color, 1.0)
         bsdf.inputs["Roughness"].default_value = rough
         bsdf.inputs["Metallic"].default_value = metal
-        # El color real va en los vértices (COLOR_0): el material lo toma de ahí.
-        attr = m.node_tree.nodes.new("ShaderNodeVertexColor")
-        attr.layer_name = "Col"
-        m.node_tree.links.new(attr.outputs["Color"], bsdf.inputs["Base Color"])
+        if image is not None:
+            # Textura pintada con las imágenes de referencia.
+            tex = m.node_tree.nodes.new("ShaderNodeTexImage")
+            tex.image = image
+            m.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        else:
+            # El color real va en los vértices (COLOR_0): el material lo toma de ahí.
+            attr = m.node_tree.nodes.new("ShaderNodeVertexColor")
+            attr.layer_name = "Col"
+            m.node_tree.links.new(attr.outputs["Color"], bsdf.inputs["Base Color"])
         return m
 
     class_rough = {"skin": 0.75 if mann else 0.5, "fabric": 0.72, "shoes": 0.18, "hair": 0.32, "eyes": 0.06, "keys": 0.3}
     for cname in classes:
         metal = 1.0 if cname == "keys" else 0.0
-        obj.data.materials.append(material(f"{name}_{cname}", (1.0, 1.0, 1.0), class_rough[cname], metal))
+        img = tex_image if cname in TEXTURED else None
+        obj.data.materials.append(material(f"{name}_{cname}", (1.0, 1.0, 1.0), class_rough[cname], metal, img))
 
     # Esqueleto.
     arm_data = bpy.data.armatures.new(name + "_rig")
@@ -629,7 +917,8 @@ def build(name, cfg):
         use_selection=True,
         export_skins=True,
         export_animations=False,
-        export_texcoords=False,
+        export_texcoords=tex_image is not None,
+        export_image_format="AUTO",
         export_normals=True,
         export_colors=True,
         export_yup=True,

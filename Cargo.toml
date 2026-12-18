@@ -24,6 +24,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_pbr",
     "bevy_post_process",
     "bevy_gltf",
+    "jpeg",
     "scene",
     "ui_api",
     "bevy_ui_render",
