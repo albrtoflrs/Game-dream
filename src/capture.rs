@@ -1,0 +1,196 @@
+//! Modo de capturas automáticas.
+//!
+//! Con `GD_CAPTURA=<carpeta>` el juego coloca a Adrián y la cámara en una
+//! serie de planos fijos, guarda una imagen de cada uno y se cierra. Sirve para
+//! revisar el aspecto visual sin jugar (y en máquinas sin tarjeta gráfica).
+
+use std::path::PathBuf;
+
+use bevy::{
+    prelude::*,
+    render::view::screenshot::{Screenshot, save_to_disk},
+};
+
+use crate::{
+    GameState,
+    camera::CameraRig,
+    corridor::LoopState,
+    interaction::{Door, DoorKind},
+    level::{PLAYER_SPAWN, ROOM_SPAWN},
+    lucidity::Lucidity,
+    player::{HALF_HEIGHT, Motor, Player},
+};
+
+#[derive(Resource, Clone)]
+pub struct CaptureConfig {
+    pub dir: PathBuf,
+    /// Fotogramas de espera antes de cada captura (estabiliza TAA y sombras).
+    pub settle_frames: u32,
+}
+
+impl CaptureConfig {
+    pub fn from_env() -> Option<Self> {
+        let dir = std::env::var("GD_CAPTURA").ok()?;
+        let settle_frames = std::env::var("GD_CAPTURA_ESPERA")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(24);
+        Some(Self {
+            dir: PathBuf::from(dir),
+            settle_frames,
+        })
+    }
+}
+
+struct Shot {
+    name: &'static str,
+    /// Posición de los pies de Adrián.
+    feet: Vec3,
+    /// Punto al que mira la cámara.
+    look_at: Vec3,
+    loops: u32,
+    lucidity: f32,
+    focus: bool,
+    true_door_open: bool,
+}
+
+fn shots() -> Vec<Shot> {
+    let base = Shot {
+        name: "",
+        feet: PLAYER_SPAWN,
+        look_at: Vec3::ZERO,
+        loops: 0,
+        lucidity: 100.0,
+        focus: false,
+        true_door_open: false,
+    };
+    vec![
+        Shot {
+            name: "01-recibidor",
+            feet: Vec3::new(0.6, 0.0, 7.4),
+            look_at: Vec3::new(0.0, 1.3, 0.0),
+            ..base
+        },
+        Shot {
+            name: "02-pasillo",
+            feet: Vec3::new(-3.0, 0.0, 0.2),
+            look_at: Vec3::new(20.0, 1.2, 0.0),
+            loops: 1,
+            ..base
+        },
+        Shot {
+            name: "03-pasillo-lente",
+            feet: Vec3::new(0.8, 0.0, 0.3),
+            look_at: Vec3::new(4.0, 1.1, -1.25),
+            loops: 2,
+            lucidity: 48.0,
+            focus: true,
+            ..base
+        },
+        Shot {
+            name: "04-pasillo-anomalia",
+            feet: Vec3::new(-4.5, 0.0, -0.2),
+            look_at: Vec3::new(-20.0, 1.4, 0.0),
+            loops: 5,
+            lucidity: 22.0,
+            ..base
+        },
+        Shot {
+            name: "05-salon",
+            feet: ROOM_SPAWN + Vec3::new(0.0, 0.0, -0.6),
+            look_at: Vec3::new(4.0, 2.2, -17.0),
+            loops: 2,
+            true_door_open: true,
+            ..base
+        },
+        Shot {
+            name: "06-salon-lampara",
+            feet: Vec3::new(9.5, 0.0, -13.0),
+            look_at: Vec3::new(-3.0, 1.6, -3.5),
+            loops: 2,
+            true_door_open: true,
+            ..base
+        },
+        Shot {
+            name: "07-piscina",
+            feet: Vec3::new(4.5, 0.0, -15.5),
+            look_at: Vec3::new(4.0, -0.5, -26.0),
+            loops: 2,
+            true_door_open: true,
+            ..base
+        },
+    ]
+}
+
+pub struct CapturePlugin;
+
+impl Plugin for CapturePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, |mut next: ResMut<NextState<GameState>>| next.set(GameState::Playing))
+            .add_systems(Update, drive.before(crate::player::PlayerSystems::Move));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive(
+    mut commands: Commands,
+    config: Res<CaptureConfig>,
+    mut step: Local<(usize, u32)>,
+    mut players: Query<(&mut Transform, &mut Motor), With<Player>>,
+    mut rig: ResMut<CameraRig>,
+    mut loop_state: ResMut<LoopState>,
+    mut lucidity: ResMut<Lucidity>,
+    mut doors: Query<&mut Door>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let shots = shots();
+    let (index, frame) = *step;
+    if index >= shots.len() {
+        if frame > 30 {
+            exit.write(AppExit::Success);
+        }
+        step.1 += 1;
+        return;
+    }
+    let shot = &shots[index];
+
+    if frame == 0 {
+        std::fs::create_dir_all(&config.dir).ok();
+        if let Ok((mut tf, mut motor)) = players.single_mut() {
+            tf.translation = shot.feet + Vec3::Y * (HALF_HEIGHT + 0.02);
+            let dir = (shot.look_at - shot.feet).with_y(0.0).normalize_or_zero();
+            tf.rotation = Quat::from_rotation_y(f32::atan2(-dir.x, -dir.z));
+            motor.velocity = Vec3::ZERO;
+            let eye = shot.feet + Vec3::Y * 1.66;
+            rig.look_at(eye, shot.look_at);
+        }
+        loop_state.loops = shot.loops;
+        loop_state.sealed = shot.loops > 0;
+        loop_state.escaped = shot.true_door_open;
+        lucidity.value = shot.lucidity;
+        lucidity.force_focus = shot.focus;
+        for mut door in &mut doors {
+            match door.kind {
+                DoorKind::Entrance => {
+                    door.target = if shot.loops > 0 { 0.0 } else { 1.75 };
+                }
+                DoorKind::True => {
+                    door.target = if shot.true_door_open { 1.75 } else { 0.0 };
+                }
+            }
+        }
+    }
+    // Mantener la Lucidez fija durante el plano.
+    lucidity.value = shot.lucidity;
+
+    if frame == config.settle_frames {
+        let path = config.dir.join(format!("{}.png", shot.name));
+        info!("Captura: {}", path.display());
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+    }
+    if frame >= config.settle_frames + 6 {
+        *step = (index + 1, 0);
+    } else {
+        step.1 += 1;
+    }
+}

@@ -1,0 +1,901 @@
+//! Construcción del escenario en "caja gris".
+//!
+//! Plano (vista desde arriba; -Z es el norte):
+//!
+//! ```text
+//!            piscina y césped (exterior)
+//!   ┌──────────── cristalera ────────────┐  z = -17
+//!   │        SALÓN (doble altura)        │
+//!   │   sofás · mesa · lámpara · tele    │
+//!   └────────────[puerta real]───────────┘  z = -1.25
+//!  ═══ PASILLO INFINITO (se repite cada 12 m) ═══  z ∈ [-1.25, 1.25]
+//!            ┌──[entrada]──┐                z = 1.25
+//!            │  RECIBIDOR  │
+//!            └──[principal]┘                z = 9.25
+//! ```
+//!
+//! Todo está pensado para sustituir las cajas por modelos glTF más adelante.
+
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use avian3d::prelude::*;
+use bevy::{
+    asset::RenderAssetUsages,
+    light::{FogVolume, NotShadowCaster, VolumetricLight},
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
+
+use crate::{
+    Quality,
+    corridor::{LoopLight, LoopPortrait, LoopSurpriseDoor},
+    interaction::{Door, DoorKind, Interactable, InteractKind},
+    lucidity::{Flicker, Refuge},
+    residents::Resident,
+};
+
+// ---------------------------------------------------------------------------
+// Medidas del plano (metros)
+// ---------------------------------------------------------------------------
+
+/// Mitad del ancho del pasillo (eje Z).
+pub const CORRIDOR_HALF_WIDTH: f32 = 1.25;
+pub const CORRIDOR_HEIGHT: f32 = 2.8;
+/// El pasillo se repite cada `CORRIDOR_PERIOD` metros.
+pub const CORRIDOR_PERIOD: f32 = 12.0;
+/// Longitud total construida a cada lado (cubre lo que alcanza a ver la cámara).
+pub const CORRIDOR_EXTENT: f32 = 54.0;
+/// Separación entre puertas.
+pub const DOOR_SPACING: f32 = 4.0;
+/// Posición X de la puerta de entrada (pared sur) y de la puerta real (pared norte).
+pub const ENTRANCE_DOOR_X: f32 = 0.0;
+pub const TRUE_DOOR_X: f32 = 4.0;
+
+pub const HALL_MIN: Vec2 = Vec2::new(-4.0, CORRIDOR_HALF_WIDTH);
+pub const HALL_MAX: Vec2 = Vec2::new(4.0, 9.25);
+pub const HALL_HEIGHT: f32 = 3.2;
+
+pub const ROOM_MIN: Vec2 = Vec2::new(-4.0, -17.0);
+pub const ROOM_MAX: Vec2 = Vec2::new(12.0, -CORRIDOR_HALF_WIDTH);
+pub const ROOM_HEIGHT: f32 = 6.5;
+
+pub const DOOR_WIDTH: f32 = 0.9;
+pub const DOOR_HEIGHT: f32 = 2.1;
+const WALL: f32 = 0.2;
+
+pub const PLAYER_SPAWN: Vec3 = Vec3::new(0.0, 0.0, 6.6);
+pub const ROOM_SPAWN: Vec3 = Vec3::new(TRUE_DOOR_X, 0.0, -3.0);
+
+// ---------------------------------------------------------------------------
+
+pub struct LevelPlugin;
+
+impl Plugin for LevelPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, build_level);
+    }
+}
+
+/// Materiales del escenario: paleta limpia de finales de los 90.
+pub struct Palette {
+    pub wall: Handle<StandardMaterial>,
+    pub ceiling: Handle<StandardMaterial>,
+    pub carpet: Handle<StandardMaterial>,
+    pub oak: Handle<StandardMaterial>,
+    pub concrete: Handle<StandardMaterial>,
+    pub door: Handle<StandardMaterial>,
+    pub trim: Handle<StandardMaterial>,
+    pub chrome: Handle<StandardMaterial>,
+    pub black_steel: Handle<StandardMaterial>,
+    pub glass: Handle<StandardMaterial>,
+    pub leather: Handle<StandardMaterial>,
+    pub ceramic: Handle<StandardMaterial>,
+    pub lamp_warm: Handle<StandardMaterial>,
+    pub lamp_cold: Handle<StandardMaterial>,
+    pub photo: Handle<StandardMaterial>,
+    pub mannequin: Handle<StandardMaterial>,
+    pub crt_plastic: Handle<StandardMaterial>,
+    pub crt_screen: Handle<StandardMaterial>,
+    pub water: Handle<StandardMaterial>,
+    pub pool_tile: Handle<StandardMaterial>,
+    pub lawn: Handle<StandardMaterial>,
+}
+
+impl Palette {
+    fn new(materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Self {
+        let mut mat = |color: Color, roughness: f32| {
+            materials.add(StandardMaterial {
+                base_color: color,
+                perceptual_roughness: roughness,
+                ..default()
+            })
+        };
+        let wall = mat(Color::srgb(0.80, 0.79, 0.75), 0.92);
+        let ceiling = mat(Color::srgb(0.83, 0.83, 0.80), 0.95);
+        let carpet = mat(Color::srgb(0.47, 0.42, 0.35), 1.0);
+        let oak = mat(Color::srgb(0.50, 0.40, 0.29), 0.45);
+        let concrete = mat(Color::srgb(0.52, 0.52, 0.50), 0.32);
+        let door = mat(Color::srgb(0.86, 0.85, 0.81), 0.55);
+        let trim = mat(Color::srgb(0.90, 0.89, 0.86), 0.6);
+        let leather = mat(Color::srgb(0.62, 0.53, 0.42), 0.55);
+        let ceramic = mat(Color::srgb(0.93, 0.93, 0.92), 0.25);
+        let mannequin = mat(Color::srgb(0.82, 0.78, 0.72), 0.65);
+        let crt_plastic = mat(Color::srgb(0.16, 0.16, 0.17), 0.5);
+        let lawn = mat(Color::srgb(0.05, 0.08, 0.04), 1.0);
+        let pool_tile = mat(Color::srgb(0.88, 0.9, 0.9), 0.3);
+
+        let chrome = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.85, 0.85, 0.86),
+            metallic: 1.0,
+            perceptual_roughness: 0.18,
+            ..default()
+        });
+        let black_steel = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.05, 0.05, 0.055),
+            metallic: 0.9,
+            perceptual_roughness: 0.35,
+            ..default()
+        });
+        let glass = materials.add(StandardMaterial {
+            base_color: Color::srgba(0.04, 0.06, 0.07, 0.22),
+            perceptual_roughness: 0.04,
+            reflectance: 0.6,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
+        let lamp_warm = materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.86, 0.66),
+            emissive: LinearRgba::rgb(9.0, 5.6, 2.6),
+            ..default()
+        });
+        let lamp_cold = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.9, 0.95, 1.0),
+            emissive: LinearRgba::rgb(5.0, 5.6, 6.5),
+            ..default()
+        });
+        let crt_screen = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.2, 0.25, 0.3),
+            emissive: LinearRgba::rgb(0.9, 1.3, 1.9),
+            perceptual_roughness: 0.1,
+            ..default()
+        });
+        let water = materials.add(StandardMaterial {
+            base_color: Color::srgba(0.1, 0.6, 0.65, 0.6),
+            emissive: LinearRgba::rgb(0.05, 0.9, 1.05),
+            perceptual_roughness: 0.03,
+            reflectance: 0.5,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
+        let photo = materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(family_photo())),
+            perceptual_roughness: 0.3,
+            ..default()
+        });
+
+        Self {
+            wall,
+            ceiling,
+            carpet,
+            oak,
+            concrete,
+            door,
+            trim,
+            chrome,
+            black_steel,
+            glass,
+            leather,
+            ceramic,
+            lamp_warm,
+            lamp_cold,
+            photo,
+            mannequin,
+            crt_plastic,
+            crt_screen,
+            water,
+            pool_tile,
+            lawn,
+        }
+    }
+}
+
+/// Ayudante para crear piezas del escenario.
+struct Builder<'a, 'w, 's> {
+    commands: &'a mut Commands<'w, 's>,
+    meshes: &'a mut Assets<Mesh>,
+}
+
+impl Builder<'_, '_, '_> {
+    /// Caja sólida (visual + colisión) definida por sus esquinas mínima y máxima.
+    fn solid(&mut self, min: Vec3, max: Vec3, material: &Handle<StandardMaterial>) -> Entity {
+        let size = max - min;
+        let center = (min + max) * 0.5;
+        self.commands
+            .spawn((
+                Mesh3d(self.meshes.add(Cuboid::from_size(size))),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(center),
+                RigidBody::Static,
+                Collider::cuboid(size.x, size.y, size.z),
+            ))
+            .id()
+    }
+
+    /// Caja solo visual (sin colisión).
+    fn prop(&mut self, center: Vec3, size: Vec3, material: &Handle<StandardMaterial>) -> Entity {
+        self.commands
+            .spawn((
+                Mesh3d(self.meshes.add(Cuboid::from_size(size))),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(center),
+            ))
+            .id()
+    }
+
+    fn mesh(&mut self, mesh: impl Into<Mesh>, material: &Handle<StandardMaterial>, transform: Transform) -> Entity {
+        self.commands
+            .spawn((
+                Mesh3d(self.meshes.add(mesh.into())),
+                MeshMaterial3d(material.clone()),
+                transform,
+            ))
+            .id()
+    }
+}
+
+fn build_level(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    quality: Res<Quality>,
+) {
+    let p = Palette::new(&mut materials, &mut images);
+    let mut b = Builder {
+        commands: &mut commands,
+        meshes: &mut meshes,
+    };
+    let shadows = *quality == Quality::High;
+
+    build_hall(&mut b, &p, shadows);
+    build_corridor(&mut b, &p, shadows);
+    build_living_room(&mut b, &p, shadows);
+    build_exterior(&mut b, &p);
+
+    // Volumen de niebla para los rayos de luz (solo en calidad alta).
+    if *quality == Quality::High {
+        b.commands.spawn((
+            FogVolume {
+                density_factor: 0.05,
+                ..default()
+            },
+            Transform::from_xyz(4.0, 3.0, -9.0).with_scale(Vec3::new(24.0, 8.0, 22.0)),
+        ));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Recibidor
+// ---------------------------------------------------------------------------
+
+fn build_hall(b: &mut Builder, p: &Palette, shadows: bool) {
+    let (min, max, h) = (HALL_MIN, HALL_MAX, HALL_HEIGHT);
+
+    // Suelo de roble y techo.
+    b.solid(Vec3::new(min.x, -0.1, min.y), Vec3::new(max.x, 0.0, max.y), &p.oak);
+    b.solid(Vec3::new(min.x, h, min.y), Vec3::new(max.x, h + 0.1, max.y), &p.ceiling);
+    // Paredes este y oeste.
+    b.solid(Vec3::new(min.x - WALL, 0.0, min.y), Vec3::new(min.x, h, max.y), &p.wall);
+    b.solid(Vec3::new(max.x, 0.0, min.y), Vec3::new(max.x + WALL, h, max.y), &p.wall);
+    // Pared sur con la puerta principal (cerrada).
+    b.solid(Vec3::new(min.x, 0.0, max.y), Vec3::new(max.x, h, max.y + WALL), &p.wall);
+    let front = door_visual(b, p, Vec3::new(0.0, 0.0, max.y - 0.02), PI, 1.1, 2.3);
+    b.commands.entity(front).insert(Interactable {
+        kind: InteractKind::FrontDoor,
+        prompt: "Abrir",
+    });
+
+    // Franja de pared sobre el pasillo (el recibidor es más alto).
+    b.solid(
+        Vec3::new(min.x, CORRIDOR_HEIGHT, min.y),
+        Vec3::new(max.x, h, min.y + WALL),
+        &p.wall,
+    );
+
+    // Consola con tres objetos idénticos perfectamente alineados.
+    b.solid(Vec3::new(min.x, 0.0, 3.6), Vec3::new(min.x + 0.4, 0.82, 6.4), &p.trim);
+    for i in 0..3 {
+        let z = 4.3 + i as f32 * 0.7;
+        b.mesh(
+            Cylinder::new(0.07, 0.28),
+            &p.ceramic,
+            Transform::from_xyz(min.x + 0.2, 0.96, z),
+        );
+    }
+    // Lámpara de mesa cálida: refugio.
+    lamp_with_shade(b, p, Vec3::new(min.x + 0.2, 0.82, 3.85), 0.45, 0.16, 1100.0, 2.4, shadows);
+
+    // Retrato familiar grande en la pared este.
+    portrait(b, p, Vec3::new(max.x - 0.03, 1.65, 5.2), -FRAC_PI_2, 1.4);
+
+    // Lámpara de techo fría y tenue.
+    downlight(b, p, Vec3::new(0.0, h, 6.0), 3200.0, shadows);
+}
+
+// ---------------------------------------------------------------------------
+// Pasillo infinito
+// ---------------------------------------------------------------------------
+
+fn build_corridor(b: &mut Builder, p: &Palette, shadows: bool) {
+    let (w, h, e) = (CORRIDOR_HALF_WIDTH, CORRIDOR_HEIGHT, CORRIDOR_EXTENT);
+    let half_door = DOOR_WIDTH * 0.5;
+
+    // Suelo de moqueta y techo: piezas largas.
+    b.solid(Vec3::new(-e, -0.1, -w), Vec3::new(e, 0.0, w), &p.carpet);
+    b.solid(Vec3::new(-e, h, -w), Vec3::new(e, h + 0.1, w), &p.ceiling);
+
+    // Pared sur, con el hueco de la entrada desde el recibidor.
+    let gap = ENTRANCE_DOOR_X;
+    b.solid(Vec3::new(-e, 0.0, w), Vec3::new(gap - half_door, h, w + WALL), &p.wall);
+    b.solid(Vec3::new(gap + half_door, 0.0, w), Vec3::new(e, h, w + WALL), &p.wall);
+    b.solid(Vec3::new(gap - half_door, DOOR_HEIGHT, w), Vec3::new(gap + half_door, h, w + WALL), &p.wall);
+
+    // Pared norte, con el hueco de la puerta real hacia el salón.
+    let gap = TRUE_DOOR_X;
+    b.solid(Vec3::new(-e, 0.0, -w - WALL), Vec3::new(gap - half_door, h, -w), &p.wall);
+    b.solid(Vec3::new(gap + half_door, 0.0, -w - WALL), Vec3::new(e, h, -w), &p.wall);
+    b.solid(Vec3::new(gap - half_door, DOOR_HEIGHT, -w - WALL), Vec3::new(gap + half_door, h, -w), &p.wall);
+
+    // Rodapiés: refuerzan las líneas de fuga.
+    b.prop(Vec3::new(0.0, 0.05, w - 0.01), Vec3::new(2.0 * e, 0.1, 0.02), &p.trim);
+    b.prop(Vec3::new(0.0, 0.05, -w + 0.01), Vec3::new(2.0 * e, 0.1, 0.02), &p.trim);
+
+    // Elementos que se repiten: puertas cada 4 m en ambas paredes, retratos
+    // entre puertas y una luz empotrada sobre cada retrato.
+    let steps = (e / DOOR_SPACING) as i32;
+    for i in -steps..=steps {
+        let x = i as f32 * DOOR_SPACING;
+
+        // Puerta sur.
+        let south = Vec3::new(x, 0.0, w - 0.02);
+        if (x - ENTRANCE_DOOR_X).abs() < 0.01 {
+            let pivot = real_door(b, p, south, PI, DoorKind::Entrance, true);
+            b.commands.entity(pivot).insert(Name::new("Puerta de entrada"));
+        } else {
+            let d = door_visual(b, p, south, PI, DOOR_WIDTH, DOOR_HEIGHT);
+            b.commands.entity(d).insert(Interactable {
+                kind: InteractKind::FakeDoor,
+                prompt: "Abrir",
+            });
+        }
+
+        // Puerta norte.
+        let north = Vec3::new(x, 0.0, -w + 0.02);
+        if (x - TRUE_DOOR_X).abs() < 0.01 {
+            let pivot = real_door(b, p, north, 0.0, DoorKind::True, false);
+            b.commands.entity(pivot).insert(Name::new("Puerta real"));
+        } else {
+            let d = door_visual(b, p, north, 0.0, DOOR_WIDTH, DOOR_HEIGHT);
+            b.commands.entity(d).insert(Interactable {
+                kind: InteractKind::FakeDoor,
+                prompt: "Abrir",
+            });
+        }
+
+        // Retratos entre puertas (en la pared sur algunos se convierten en
+        // una puerta "que no estaba" a partir del tercer bucle).
+        let px = x + DOOR_SPACING * 0.5;
+        if px > e {
+            continue;
+        }
+        let surprise = on_period(px, -2.0);
+        let south_portrait = portrait(b, p, Vec3::new(px, 1.6, w - 0.03), PI, 0.55);
+        b.commands.entity(south_portrait).insert(LoopPortrait { side: 1.0 });
+        if surprise {
+            b.commands.entity(south_portrait).insert(LoopSurpriseDoor { show: false });
+            let extra = door_visual(b, p, Vec3::new(px, 0.0, w - 0.02), PI, DOOR_WIDTH, DOOR_HEIGHT);
+            b.commands.entity(extra).insert((
+                LoopSurpriseDoor { show: true },
+                Visibility::Hidden,
+                Interactable {
+                    kind: InteractKind::FakeDoor,
+                    prompt: "Abrir",
+                },
+            ));
+        }
+        let north_portrait = portrait(b, p, Vec3::new(px, 1.6, -w + 0.03), 0.0, 0.55);
+        b.commands.entity(north_portrait).insert(LoopPortrait { side: -1.0 });
+
+        // Luz empotrada. Sombras solo cerca del centro (rendimiento).
+        let light = downlight(b, p, Vec3::new(px, h, 0.0), 4200.0, shadows && px.abs() <= 20.0);
+        let goes_dark = on_period(px, 2.0);
+        b.commands.entity(light).insert(LoopLight { goes_dark });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Salón de doble altura
+// ---------------------------------------------------------------------------
+
+fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
+    let (min, max, h) = (ROOM_MIN, ROOM_MAX, ROOM_HEIGHT);
+    let cx = (min.x + max.x) * 0.5;
+
+    // Suelo de hormigón pulido y techo.
+    b.solid(Vec3::new(min.x, -0.1, min.y), Vec3::new(max.x, 0.0, max.y - WALL), &p.concrete);
+    b.solid(Vec3::new(min.x, h, min.y), Vec3::new(max.x, h + 0.1, max.y - WALL), &p.ceiling);
+    // Paredes oeste y este.
+    b.solid(Vec3::new(min.x - WALL, 0.0, min.y), Vec3::new(min.x, h, max.y), &p.wall);
+    b.solid(Vec3::new(max.x, 0.0, min.y), Vec3::new(max.x + WALL, h, max.y), &p.wall);
+    // Pared sur por encima del pasillo (doble altura).
+    b.solid(
+        Vec3::new(min.x, CORRIDOR_HEIGHT, max.y - WALL),
+        Vec3::new(max.x, h, max.y),
+        &p.wall,
+    );
+
+    // Cristalera norte con montantes de acero negro.
+    let glass = b.solid(Vec3::new(min.x, 0.0, min.y - 0.04), Vec3::new(max.x, h, min.y), &p.glass);
+    b.commands.entity(glass).insert(NotShadowCaster);
+    let mut x = min.x;
+    while x <= max.x + 0.01 {
+        b.prop(Vec3::new(x, h * 0.5, min.y + 0.03), Vec3::new(0.08, h, 0.1), &p.black_steel);
+        x += 4.0;
+    }
+    b.prop(Vec3::new(cx, 0.04, min.y + 0.03), Vec3::new(max.x - min.x, 0.08, 0.1), &p.black_steel);
+
+    // Altillo a lo largo de la pared sur, con barandilla.
+    b.solid(Vec3::new(min.x, 3.1, max.y - 1.8), Vec3::new(max.x, 3.3, max.y - WALL), &p.wall);
+    b.prop(Vec3::new(cx, 4.25, max.y - 1.82), Vec3::new(max.x - min.x, 0.04, 0.04), &p.black_steel);
+    let mut x = min.x + 0.5;
+    while x < max.x {
+        b.prop(Vec3::new(x, 3.77, max.y - 1.82), Vec3::new(0.02, 0.95, 0.02), &p.black_steel);
+        x += 0.5;
+    }
+
+    // Dos sofás simétricos enfrentados y una mesa baja de cristal.
+    let sofa_x = TRUE_DOOR_X;
+    for (z, facing) in [(-6.6, 1.0f32), (-11.4, -1.0)] {
+        // Base, respaldo y brazos.
+        b.solid(
+            Vec3::new(sofa_x - 1.3, 0.0, z - 0.45),
+            Vec3::new(sofa_x + 1.3, 0.42, z + 0.45),
+            &p.leather,
+        );
+        let back_z = z + facing * 0.35;
+        b.solid(
+            Vec3::new(sofa_x - 1.3, 0.42, back_z - 0.1),
+            Vec3::new(sofa_x + 1.3, 0.82, back_z + 0.1),
+            &p.leather,
+        );
+        for side in [-1.0, 1.0] {
+            let ax = sofa_x + side * 1.2;
+            b.solid(
+                Vec3::new(ax - 0.1, 0.42, z - 0.45),
+                Vec3::new(ax + 0.1, 0.62, z + 0.45),
+                &p.leather,
+            );
+        }
+    }
+    b.solid(
+        Vec3::new(sofa_x - 0.7, 0.36, -9.35),
+        Vec3::new(sofa_x + 0.7, 0.40, -8.65),
+        &p.glass,
+    );
+    for leg in [(-0.65, -9.3), (0.65, -9.3), (-0.65, -8.7), (0.65, -8.7)] {
+        b.prop(Vec3::new(sofa_x + leg.0, 0.18, leg.1), Vec3::new(0.03, 0.36, 0.03), &p.chrome);
+    }
+    // Tres objetos idénticos, alineados al milímetro.
+    for i in -1..=1 {
+        b.mesh(
+            Cylinder::new(0.06, 0.22),
+            &p.ceramic,
+            Transform::from_xyz(sofa_x + i as f32 * 0.4, 0.51, -9.0),
+        );
+    }
+
+    // Lámpara de pie cálida: el refugio del salón.
+    let lamp_pos = Vec3::new(min.x + 1.0, 0.0, max.y - 2.6);
+    b.prop(lamp_pos + Vec3::Y * 0.8, Vec3::new(0.03, 1.6, 0.03), &p.black_steel);
+    b.prop(lamp_pos + Vec3::Y * 0.01, Vec3::new(0.35, 0.02, 0.35), &p.black_steel);
+    lamp_with_shade(b, p, lamp_pos + Vec3::Y * 1.45, 0.55, 0.22, 2200.0, 3.0, shadows);
+
+    // Tele de tubo sobre un mueble bajo blanco.
+    let tv = Vec3::new(max.x - 0.8, 0.0, -4.2);
+    b.solid(tv + Vec3::new(-0.35, 0.0, -0.9), tv + Vec3::new(0.35, 0.45, 0.9), &p.trim);
+    let tv_body = b.solid(
+        tv + Vec3::new(-0.3, 0.45, -0.34),
+        tv + Vec3::new(0.3, 0.95, 0.34),
+        &p.crt_plastic,
+    );
+    b.commands.entity(tv_body).insert(Interactable {
+        kind: InteractKind::Television,
+        prompt: "Encender",
+    });
+    let screen = b.prop(tv + Vec3::new(-0.305, 0.7, 0.0), Vec3::new(0.01, 0.38, 0.5), &p.crt_screen);
+    b.commands.entity(screen).insert(crate::story::TvScreen);
+    b.commands.spawn((
+        PointLight {
+            color: Color::srgb(0.6, 0.75, 1.0),
+            intensity: 260.0,
+            range: 6.0,
+            radius: 0.2,
+            ..default()
+        },
+        Transform::from_translation(tv + Vec3::new(-0.8, 0.75, 0.0)),
+        Flicker::new(260.0, 0.25),
+    ));
+
+    // Retratos alineados en la pared oeste.
+    for i in 0..3 {
+        portrait(b, p, Vec3::new(min.x + 0.03, 1.7, -12.0 + i as f32 * 2.0), FRAC_PI_2, 0.7);
+    }
+
+    // Luces empotradas del salón (muy tenues: domina la luz de luna).
+    for z in [-5.0, -13.0] {
+        downlight(b, p, Vec3::new(cx, h, z), 5200.0, shadows);
+    }
+
+    // Los Residentes: maniquíes que solo se mueven cuando no los miras.
+    for (pos, yaw) in [
+        (Vec3::new(-1.5, 0.0, -15.6), 0.3),
+        (Vec3::new(9.5, 0.0, -15.2), -0.4),
+        (Vec3::new(10.6, 0.0, -9.0), -FRAC_PI_2),
+    ] {
+        resident(b, p, pos, yaw);
+    }
+
+    // Luz de luna fría entrando por la cristalera.
+    b.commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(0.62, 0.72, 1.0),
+            illuminance: 160.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(0.0, 10.0, 0.0).looking_to(Vec3::new(0.35, -0.55, 1.0), Vec3::Y),
+        VolumetricLight,
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// Exterior: césped y piscina
+// ---------------------------------------------------------------------------
+
+fn build_exterior(b: &mut Builder, p: &Palette) {
+    // Césped (por debajo del suelo interior para no solaparse).
+    b.solid(Vec3::new(-60.0, -0.25, -90.0), Vec3::new(60.0, -0.15, ROOM_MIN.y - 0.05), &p.lawn);
+    // Bordillo de la piscina.
+    let (pmin, pmax) = (Vec2::new(-1.0, -32.0), Vec2::new(9.0, -21.0));
+    b.solid(
+        Vec3::new(pmin.x - 0.6, -0.15, pmin.y - 0.6),
+        Vec3::new(pmax.x + 0.6, -0.05, pmin.y),
+        &p.pool_tile,
+    );
+    b.solid(
+        Vec3::new(pmin.x - 0.6, -0.15, pmax.y),
+        Vec3::new(pmax.x + 0.6, -0.05, pmax.y + 0.6),
+        &p.pool_tile,
+    );
+    b.solid(
+        Vec3::new(pmin.x - 0.6, -0.15, pmin.y),
+        Vec3::new(pmin.x, -0.05, pmax.y),
+        &p.pool_tile,
+    );
+    b.solid(
+        Vec3::new(pmax.x, -0.15, pmin.y),
+        Vec3::new(pmax.x + 0.6, -0.05, pmax.y),
+        &p.pool_tile,
+    );
+    // Vaso de la piscina y agua.
+    b.prop(
+        Vec3::new((pmin.x + pmax.x) * 0.5, -1.6, (pmin.y + pmax.y) * 0.5),
+        Vec3::new(pmax.x - pmin.x, 0.1, pmax.y - pmin.y),
+        &p.pool_tile,
+    );
+    let water = b.prop(
+        Vec3::new((pmin.x + pmax.x) * 0.5, -0.2, (pmin.y + pmax.y) * 0.5),
+        Vec3::new(pmax.x - pmin.x, 0.02, pmax.y - pmin.y),
+        &p.water,
+    );
+    b.commands.entity(water).insert(NotShadowCaster);
+    // Luces subacuáticas turquesa.
+    for x in [1.5, 6.5] {
+        b.commands.spawn((
+            PointLight {
+                color: Color::srgb(0.25, 0.95, 1.0),
+                intensity: 14000.0,
+                range: 16.0,
+                radius: 0.3,
+                ..default()
+            },
+            Transform::from_xyz(x, -0.9, -26.5),
+        ));
+    }
+    // Tumbonas blancas, a distancias exactamente iguales.
+    for i in 0..4 {
+        let x = -0.5 + i as f32 * 3.0;
+        b.prop(Vec3::new(x, 0.1, -19.3), Vec3::new(0.7, 0.12, 1.9), &p.pool_tile);
+        b.prop(Vec3::new(x, 0.35, -18.55), Vec3::new(0.7, 0.5, 0.1), &p.pool_tile);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Piezas reutilizables
+// ---------------------------------------------------------------------------
+
+/// ¿Cae `x` en `offset + k · periodo` para algún entero k?
+fn on_period(x: f32, offset: f32) -> bool {
+    let r = (x - offset).rem_euclid(CORRIDOR_PERIOD);
+    r < 0.01 || r > CORRIDOR_PERIOD - 0.01
+}
+
+/// Puerta decorativa (sin hueco detrás): hoja, marco y pomo.
+/// `pos` es el centro de la base de la hoja; `yaw` = 0 mira hacia +Z.
+fn door_visual(b: &mut Builder, p: &Palette, pos: Vec3, yaw: f32, width: f32, height: f32) -> Entity {
+    let rot = Quat::from_rotation_y(yaw);
+    let root = b
+        .commands
+        .spawn((Transform::from_translation(pos).with_rotation(rot), Visibility::default()))
+        .id();
+    let panel = b.mesh(
+        Cuboid::new(width, height, 0.04),
+        &p.door,
+        Transform::from_xyz(0.0, height * 0.5, 0.0),
+    );
+    let mut parts = vec![panel];
+    parts.extend(door_frame_and_handle(b, p, width, height, width * 0.5 - 0.1));
+    b.commands.entity(root).add_children(&parts);
+    // Colisión fina para poder apuntarle con la interacción.
+    b.commands.entity(panel).insert((RigidBody::Static, Collider::cuboid(width, height, 0.04)));
+    root
+}
+
+fn door_frame_and_handle(b: &mut Builder, p: &Palette, width: f32, height: f32, handle_x: f32) -> Vec<Entity> {
+    let t = 0.06;
+    vec![
+        b.mesh(
+            Cuboid::new(t, height + t, 0.07),
+            &p.trim,
+            Transform::from_xyz(-(width + t) * 0.5, (height + t) * 0.5, 0.0),
+        ),
+        b.mesh(
+            Cuboid::new(t, height + t, 0.07),
+            &p.trim,
+            Transform::from_xyz((width + t) * 0.5, (height + t) * 0.5, 0.0),
+        ),
+        b.mesh(
+            Cuboid::new(width + 2.0 * t, t, 0.07),
+            &p.trim,
+            Transform::from_xyz(0.0, height + t * 0.5, 0.0),
+        ),
+        b.mesh(
+            Sphere::new(0.035),
+            &p.chrome,
+            Transform::from_xyz(handle_x, 1.0, 0.05),
+        ),
+    ]
+}
+
+/// Puerta real: gira sobre una bisagra y bloquea el paso mientras está cerrada.
+fn real_door(b: &mut Builder, p: &Palette, pos: Vec3, yaw: f32, kind: DoorKind, start_open: bool) -> Entity {
+    let rot = Quat::from_rotation_y(yaw);
+    // Marco fijo.
+    let frame_root = b
+        .commands
+        .spawn((Transform::from_translation(pos).with_rotation(rot), Visibility::default()))
+        .id();
+    let frame = door_frame_and_handle(b, p, DOOR_WIDTH, DOOR_HEIGHT, 10.0);
+    // El "pomo" de esa lista queda fuera de la vista (x = 10): lo descartamos.
+    b.commands.entity(frame[3]).despawn();
+    b.commands.entity(frame_root).add_children(&frame[..3]);
+
+    // Bisagra en el borde izquierdo de la hoja (vista desde el lado +Z local).
+    let hinge_local = Vec3::new(-DOOR_WIDTH * 0.5, 0.0, 0.0);
+    let hinge_world = pos + rot * hinge_local;
+    let pivot = b
+        .commands
+        .spawn((
+            Transform::from_translation(hinge_world).with_rotation(rot),
+            Visibility::default(),
+            Door::new(kind, yaw, start_open),
+        ))
+        .id();
+    let panel = b.mesh(
+        Cuboid::new(DOOR_WIDTH, DOOR_HEIGHT, 0.04),
+        &p.door,
+        Transform::from_xyz(DOOR_WIDTH * 0.5, DOOR_HEIGHT * 0.5, 0.0),
+    );
+    let handle = b.mesh(
+        Sphere::new(0.035),
+        &p.chrome,
+        Transform::from_xyz(DOOR_WIDTH - 0.1, 1.0, 0.05),
+    );
+    b.commands.entity(panel).insert((
+        RigidBody::Static,
+        Collider::cuboid(DOOR_WIDTH, DOOR_HEIGHT, 0.04),
+        Interactable {
+            kind: InteractKind::RealDoor,
+            prompt: "Abrir",
+        },
+        crate::interaction::DoorPanel(pivot),
+    ));
+    b.commands.entity(pivot).add_children(&[panel, handle]);
+    pivot
+}
+
+/// Retrato familiar enmarcado. `yaw` = 0 mira hacia +Z.
+fn portrait(b: &mut Builder, p: &Palette, center: Vec3, yaw: f32, height: f32) -> Entity {
+    let width = height * 0.8;
+    let root = b
+        .commands
+        .spawn((
+            Transform::from_translation(center).with_rotation(Quat::from_rotation_y(yaw)),
+            Visibility::default(),
+        ))
+        .id();
+    let frame = b.mesh(
+        Cuboid::new(width + 0.05, height + 0.05, 0.025),
+        &p.chrome,
+        Transform::default(),
+    );
+    let photo = b.mesh(
+        Rectangle::new(width, height),
+        &p.photo,
+        Transform::from_xyz(0.0, 0.0, 0.0135),
+    );
+    b.commands.entity(root).add_children(&[frame, photo]);
+    root
+}
+
+/// Luz empotrada en el techo: un disco emisivo y un foco hacia abajo.
+fn downlight(b: &mut Builder, p: &Palette, ceiling_pos: Vec3, lumens: f32, shadows: bool) -> Entity {
+    let light_tf = Transform::from_translation(ceiling_pos - Vec3::Y * 0.03).looking_to(Vec3::NEG_Y, Vec3::Z);
+    let inv = light_tf.rotation.inverse();
+    let disc = b.mesh(
+        Cylinder::new(0.11, 0.02),
+        &p.lamp_cold,
+        Transform::from_translation(inv * (Vec3::Y * 0.025)).with_rotation(inv),
+    );
+    b.commands.entity(disc).insert(NotShadowCaster);
+    let light = b
+        .commands
+        .spawn((
+            SpotLight {
+                color: Color::srgb(0.93, 0.95, 1.0),
+                intensity: lumens,
+                range: 9.0,
+                radius: 0.08,
+                inner_angle: 0.35,
+                outer_angle: 1.0,
+                shadow_maps_enabled: shadows,
+                ..default()
+            },
+            light_tf,
+            Flicker::new(lumens, 0.0),
+        ))
+        .id();
+    b.commands.entity(light).add_child(disc);
+    light
+}
+
+/// Lámpara cálida con pantalla: es un refugio que devuelve la Lucidez.
+fn lamp_with_shade(
+    b: &mut Builder,
+    p: &Palette,
+    pos: Vec3,
+    shade_height: f32,
+    shade_radius: f32,
+    lumens: f32,
+    refuge_radius: f32,
+    shadows: bool,
+) {
+    let shade = b.mesh(
+        Cylinder::new(shade_radius, shade_height * 0.5),
+        &p.lamp_warm,
+        Transform::from_translation(pos + Vec3::Y * shade_height * 0.5),
+    );
+    b.commands.entity(shade).insert(NotShadowCaster);
+    b.commands.spawn((
+        PointLight {
+            color: Color::srgb(1.0, 0.72, 0.42),
+            intensity: lumens,
+            range: 10.0,
+            radius: 0.12,
+            shadow_maps_enabled: shadows,
+            ..default()
+        },
+        Transform::from_translation(pos + Vec3::Y * (shade_height * 0.5)),
+        Refuge {
+            radius: refuge_radius,
+        },
+        Flicker::new(lumens, 0.0),
+    ));
+}
+
+/// Un Residente: figura lisa como un maniquí, sin rasgos.
+fn resident(b: &mut Builder, p: &Palette, pos: Vec3, yaw: f32) {
+    let root = b
+        .commands
+        .spawn((
+            Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw)),
+            Visibility::default(),
+            Resident::default(),
+            RigidBody::Static,
+            Collider::compound(vec![(
+                Vec3::Y * 0.92,
+                Quat::IDENTITY,
+                Collider::capsule(0.24, 1.3),
+            )]),
+            Name::new("Residente"),
+        ))
+        .id();
+    let body = b.mesh(
+        Capsule3d::new(0.18, 1.05),
+        &p.mannequin,
+        Transform::from_xyz(0.0, 0.72, 0.0).with_scale(Vec3::new(1.0, 1.0, 0.75)),
+    );
+    let neck = b.mesh(Cylinder::new(0.05, 0.18), &p.mannequin, Transform::from_xyz(0.0, 1.5, 0.0));
+    let head = b.mesh(
+        Sphere::new(0.12),
+        &p.mannequin,
+        Transform::from_xyz(0.0, 1.7, 0.0).with_scale(Vec3::new(0.85, 1.15, 0.95)),
+    );
+    let mut parts = vec![body, neck, head];
+    for side in [-1.0, 1.0] {
+        parts.push(b.mesh(
+            Capsule3d::new(0.05, 0.62),
+            &p.mannequin,
+            Transform::from_xyz(side * 0.25, 1.0, 0.0).with_rotation(Quat::from_rotation_z(side * 0.06)),
+        ));
+    }
+    b.commands.entity(root).add_children(&parts);
+}
+
+/// Foto familiar de estudio generada por código (fondo azul de los 90 y
+/// tres siluetas: padre, madre y niño). La sustituirá la imagen definitiva.
+fn family_photo() -> Image {
+    const W: usize = 96;
+    const H: usize = 120;
+    let mut data = vec![0u8; W * H * 4];
+    let mut put = |x: usize, y: usize, c: [u8; 3]| {
+        let i = (y * W + x) * 4;
+        data[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+    };
+    for y in 0..H {
+        for x in 0..W {
+            // Fondo azul de estudio con viñeta.
+            let dx = (x as f32 / W as f32 - 0.5) * 2.0;
+            let dy = (y as f32 / H as f32 - 0.45) * 2.0;
+            let v = (1.0 - (dx * dx + dy * dy) * 0.35).clamp(0.4, 1.0);
+            let mut c = [(70.0 * v) as u8, (98.0 * v) as u8, (140.0 * v) as u8];
+            // Siluetas: (centro x, altura de la cabeza, radio de cabeza, ancho de hombros, tono).
+            for (cx, head_y, r, shoulders, tone) in [
+                (30.0, 34.0, 9.0, 17.0, [52u8, 44, 40]),
+                (64.0, 40.0, 8.5, 15.0, [96, 78, 70]),
+                (47.0, 62.0, 7.0, 11.0, [70, 60, 92]),
+            ] {
+                let (fx, fy) = (x as f32, y as f32);
+                let head = (fx - cx).powi(2) + (fy - head_y).powi(2) < r * r;
+                let body = fy > head_y + r * 0.8 && (fx - cx).abs() < shoulders - (fy - head_y - r) * 0.05;
+                if head {
+                    c = [214, 180, 160];
+                } else if body {
+                    c = tone;
+                }
+            }
+            put(x, y, c);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: W as u32,
+            height: H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
