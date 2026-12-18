@@ -35,6 +35,8 @@ pub enum InteractKind {
     ScaleModel,
     /// La llave con etiqueta.
     Key,
+    /// Examinar algo: dispara un momento del guion.
+    Note(crate::story::Beat),
 }
 
 /// Objeto que desaparece al cogerlo.
@@ -103,7 +105,7 @@ impl Plugin for InteractionPlugin {
         app.init_resource::<Focused>().add_systems(
             Update,
             (
-                (find_focus, interact, seal_entrance, reveal_true_door, enter_room)
+                (find_focus, interact, seal_entrance, reveal_true_door, enter_room, enter_side_rooms)
                     .chain()
                     .run_if(gameplay_active),
                 animate_doors,
@@ -195,6 +197,9 @@ fn interact(
         }
         InteractKind::ScaleModel => {
             story.write(StoryEvent(Beat::ScaleModel));
+        }
+        InteractKind::Note(beat) => {
+            story.write(StoryEvent(beat));
         }
         InteractKind::Key => {
             story.write(StoryEvent(Beat::KeyFound));
@@ -332,5 +337,18 @@ fn animate_doors(
                 commands.entity(kid).remove::<ColliderDisabled>();
             }
         }
+    }
+}
+
+/// Momentos del guion al entrar en el dormitorio y en la cocina.
+fn enter_side_rooms(players: Query<&Transform, With<Player>>, mut story: MessageWriter<StoryEvent>) {
+    let Ok(tf) = players.single() else { return };
+    let p = Vec2::new(tf.translation.x, tf.translation.z);
+    let inside = |min: Vec2, max: Vec2| p.x > min.x && p.x < max.x && p.y > min.y && p.y < max.y;
+    if inside(crate::level::BEDROOM_MIN, crate::level::BEDROOM_MAX) {
+        story.write(StoryEvent(Beat::EnterBedroom));
+    }
+    if inside(crate::level::KITCHEN_MIN, crate::level::KITCHEN_MAX) {
+        story.write(StoryEvent(Beat::EnterKitchen));
     }
 }

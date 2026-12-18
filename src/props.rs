@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use bevy::{asset::io::embedded::EmbeddedAssetRegistry, prelude::*};
 
 /// Modelos disponibles.
-const MODELS: [(&str, &[u8]); 10] = [
+const MODELS: [(&str, &[u8]); 15] = [
     ("sofa_salon", include_bytes!("../assets/modelos/props/sofa_salon.glb")),
     ("mesa_centro_cristal", include_bytes!("../assets/modelos/props/mesa_centro_cristal.glb")),
     ("tele_crt_mueble", include_bytes!("../assets/modelos/props/tele_crt_mueble.glb")),
@@ -23,6 +23,11 @@ const MODELS: [(&str, &[u8]); 10] = [
     ("retrato_familiar", include_bytes!("../assets/modelos/props/retrato_familiar.glb")),
     ("llave_etiqueta", include_bytes!("../assets/modelos/props/llave_etiqueta.glb")),
     ("reloj_bolsillo", include_bytes!("../assets/modelos/props/reloj_bolsillo.glb")),
+    ("cama_nino", include_bytes!("../assets/modelos/props/cama_nino.glb")),
+    ("isla_cocina", include_bytes!("../assets/modelos/props/isla_cocina.glb")),
+    ("escalera_flotante", include_bytes!("../assets/modelos/props/escalera_flotante.glb")),
+    ("farola", include_bytes!("../assets/modelos/props/farola.glb")),
+    ("casa_exterior", include_bytes!("../assets/modelos/props/casa_exterior.glb")),
 ];
 
 /// Un objeto 3D colocado en el escenario.

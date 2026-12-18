@@ -31,6 +31,7 @@ use crate::{
     corridor::{LoopLight, LoopPortrait, LoopSurpriseDoor},
     interaction::{Door, DoorKind, Interactable, InteractKind},
     lucidity::{Flicker, Refuge},
+    story::Beat,
     residents::Resident,
 };
 
@@ -58,6 +59,16 @@ pub const HALL_HEIGHT: f32 = 3.2;
 pub const ROOM_MIN: Vec2 = Vec2::new(-4.0, -17.0);
 pub const ROOM_MAX: Vec2 = Vec2::new(12.0, -CORRIDOR_HALF_WIDTH);
 pub const ROOM_HEIGHT: f32 = 6.5;
+
+/// Dormitorio de Elías niño (al oeste del salón) y cocina (al este).
+pub const BEDROOM_MIN: Vec2 = Vec2::new(-11.0, -10.5);
+pub const BEDROOM_MAX: Vec2 = Vec2::new(-4.2, -2.5);
+pub const KITCHEN_MIN: Vec2 = Vec2::new(12.2, -14.5);
+pub const KITCHEN_MAX: Vec2 = Vec2::new(19.5, -7.0);
+/// Huecos de paso (z mínima y máxima) en las paredes oeste y este del salón.
+const BEDROOM_DOOR_Z: (f32, f32) = (-6.55, -5.45);
+const KITCHEN_DOOR_Z: (f32, f32) = (-11.1, -10.0);
+const ROOMS_HEIGHT: f32 = 2.8;
 
 pub const DOOR_WIDTH: f32 = 0.9;
 pub const DOOR_HEIGHT: f32 = 2.1;
@@ -271,6 +282,8 @@ fn build_level(
     build_hall(&mut b, &p, shadows);
     build_corridor(&mut b, &p, shadows);
     build_living_room(&mut b, &p, shadows);
+    build_bedroom(&mut b, &p, &mut materials, &mut images, shadows);
+    build_kitchen(&mut b, &p, &mut materials, &mut images, shadows);
     build_exterior(&mut b, &p);
 
     // Volumen de niebla para los rayos de luz (solo en calidad alta).
@@ -474,9 +487,9 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
     // Suelo de hormigón pulido y techo.
     b.solid(Vec3::new(min.x, -0.1, min.y), Vec3::new(max.x, 0.0, max.y - WALL), &p.concrete);
     b.solid(Vec3::new(min.x, h, min.y), Vec3::new(max.x, h + 0.1, max.y - WALL), &p.ceiling);
-    // Paredes oeste y este.
-    b.solid(Vec3::new(min.x - WALL, 0.0, min.y), Vec3::new(min.x, h, max.y), &p.wall);
-    b.solid(Vec3::new(max.x, 0.0, min.y), Vec3::new(max.x + WALL, h, max.y), &p.wall);
+    // Paredes oeste y este, con un paso al dormitorio (oeste) y otro a la cocina (este).
+    wall_with_gap_z(b, p, min.x - WALL, min.x, min.y, max.y, BEDROOM_DOOR_Z, h);
+    wall_with_gap_z(b, p, max.x, max.x + WALL, min.y, max.y, KITCHEN_DOOR_Z, h);
     // Pared sur por encima del pasillo (doble altura).
     b.solid(
         Vec3::new(min.x, CORRIDOR_HEIGHT, max.y - WALL),
@@ -560,6 +573,15 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
         portrait(b, p, Vec3::new(min.x + 0.03, 1.7, -12.0 + i as f32 * 2.0), FRAC_PI_2, 0.7);
     }
 
+    // La escalera imposible: sube junto a la cristalera y termina en el aire.
+    b.model("escalera_flotante", Vec3::new(-1.5, 0.0, -15.0), -FRAC_PI_2, 1.0);
+    b.collider(Vec3::new(-1.8, 0.0, -15.8), Vec3::new(2.7, 3.5, -15.5));
+    let steps = b.collider(Vec3::new(-1.6, 0.0, -15.5), Vec3::new(2.7, 1.0, -14.6));
+    b.commands.entity(steps).insert(Interactable {
+        kind: InteractKind::Note(Beat::Stairs),
+        prompt: "Mirar",
+    });
+
     // Luces empotradas del salón (muy tenues: domina la luz de luna).
     for z in [-5.0, -13.0] {
         downlight(b, p, Vec3::new(cx, h, z), 5200.0, shadows);
@@ -567,7 +589,7 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
 
     // Los Residentes: maniquíes que solo se mueven cuando no los miras.
     for (k, (pos, yaw)) in [
-        (Vec3::new(-1.5, 0.0, -15.6), 0.3),
+        (Vec3::new(0.2, 0.0, -13.0), 0.3),
         (Vec3::new(9.5, 0.0, -15.2), -0.4),
         (Vec3::new(10.6, 0.0, -9.0), -FRAC_PI_2),
     ]
@@ -596,6 +618,23 @@ fn build_living_room(b: &mut Builder, p: &Palette, shadows: bool) {
 // ---------------------------------------------------------------------------
 
 fn build_exterior(b: &mut Builder, p: &Palette) {
+    // Farolas de sodio en el césped.
+    for x in [-7.0, 15.0] {
+        b.model("farola", Vec3::new(x, -0.15, -25.0), 0.0, 1.0);
+        b.commands.spawn((
+            PointLight {
+                color: Color::srgb(1.0, 0.62, 0.28),
+                intensity: 9000.0,
+                range: 20.0,
+                radius: 0.2,
+                ..default()
+            },
+            Transform::from_xyz(x, 5.8, -26.25),
+        ));
+    }
+    // Al fondo, la misma casa vista desde fuera, con todas las ventanas encendidas igual.
+    b.model("casa_exterior", Vec3::new(4.0, -0.15, -54.0), PI, 1.0);
+
     // Césped (por debajo del suelo interior para no solaparse).
     b.solid(Vec3::new(-60.0, -0.25, -90.0), Vec3::new(60.0, -0.15, ROOM_MIN.y - 0.05), &p.lawn);
     // Bordillo de la piscina.
@@ -650,6 +689,328 @@ fn build_exterior(b: &mut Builder, p: &Palette) {
         let x = -0.5 + i as f32 * 3.0;
         b.model("tumbona_piscina", Vec3::new(x, -0.05, -19.2), PI, 1.0);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Dormitorio de Elías niño
+// ---------------------------------------------------------------------------
+
+fn build_bedroom(
+    b: &mut Builder,
+    p: &Palette,
+    materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+    shadows: bool,
+) {
+    let (min, max, h) = (BEDROOM_MIN, BEDROOM_MAX, ROOMS_HEIGHT);
+    let soft_blue = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.55, 0.62, 0.72),
+        perceptual_roughness: 1.0,
+        ..default()
+    });
+    shell(b, p, min, max, h, &soft_blue);
+
+    // La cama con el walkie-talkie en la almohada (el cabecero contra la pared sur).
+    let bed = Vec3::new(min.x + 1.4, 0.0, max.y - 1.1);
+    b.model("cama_nino", bed, 0.0, 1.0);
+    b.collider(bed + Vec3::new(-0.52, 0.0, -1.04), bed + Vec3::new(0.52, 0.6, 1.04));
+
+    // Estantería con los juguetes ordenados por tamaño y por color.
+    let shelf_z = min.y + 0.2;
+    b.solid(Vec3::new(min.x + 2.2, 0.0, min.y), Vec3::new(min.x + 5.0, 1.7, min.y + 0.36), &p.trim);
+    let toy_colors = [
+        Color::srgb(0.75, 0.28, 0.25),
+        Color::srgb(0.85, 0.65, 0.2),
+        Color::srgb(0.3, 0.55, 0.35),
+        Color::srgb(0.25, 0.42, 0.7),
+        Color::srgb(0.5, 0.35, 0.6),
+    ];
+    for (row, y) in [0.45f32, 0.95, 1.45].into_iter().enumerate() {
+        for (k, color) in toy_colors.iter().enumerate() {
+            let size = 0.08 + 0.035 * (4 - k) as f32 + 0.01 * row as f32;
+            let mat = materials.add(StandardMaterial {
+                base_color: *color,
+                perceptual_roughness: 0.5,
+                ..default()
+            });
+            let x = min.x + 2.45 + k as f32 * 0.55;
+            b.prop(Vec3::new(x, y + size * 0.5, shelf_z + 0.25), Vec3::splat(size), &mat);
+        }
+    }
+
+    // Dibujos idénticos en la pared oeste: un hombre alto con traje beige.
+    let drawing = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(child_drawing())),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+    for k in 0..5 {
+        let z = min.y + 1.5 + k as f32 * 1.0;
+        let d = b.mesh(
+            Rectangle::new(0.42, 0.55),
+            &drawing,
+            Transform::from_xyz(min.x + 0.01, 1.5, z).with_rotation(Quat::from_rotation_y(FRAC_PI_2)),
+        );
+        if k == 2 {
+            b.commands.entity(d).insert((
+                RigidBody::Static,
+                Collider::cuboid(0.42, 0.55, 0.02),
+                Interactable {
+                    kind: InteractKind::Note(Beat::Drawings),
+                    prompt: "Mirar",
+                },
+            ));
+        }
+    }
+
+    // Armario entreabierto: dentro, solo oscuridad.
+    let closet = Vec3::new(max.x - 1.2, 0.0, min.y);
+    b.solid(closet + Vec3::new(-0.6, 0.0, 0.0), closet + Vec3::new(0.6, 2.2, 0.55), &p.trim);
+    b.prop(closet + Vec3::new(0.0, 1.1, 0.556), Vec3::new(1.1, 2.1, 0.005), &p.black_steel);
+    let door = b.prop(closet + Vec3::new(-0.15, 1.1, 0.75), Vec3::new(0.56, 2.08, 0.03), &p.door);
+    b.commands.entity(door).insert(Transform::from_translation(closet + Vec3::new(-0.2, 1.1, 0.78)).with_rotation(Quat::from_rotation_y(-0.5)));
+
+    // Luz de noche azul junto al suelo y una luz de techo muy tenue.
+    b.mesh(
+        Sphere::new(0.05),
+        &p.lamp_cold,
+        Transform::from_xyz(max.x - 0.3, 0.3, max.y - 0.3),
+    );
+    b.commands.spawn((
+        PointLight {
+            color: Color::srgb(0.45, 0.6, 1.0),
+            intensity: 650.0,
+            range: 8.0,
+            radius: 0.05,
+            ..default()
+        },
+        Transform::from_xyz(max.x - 0.35, 0.35, max.y - 0.35),
+        Flicker::new(650.0, 0.0),
+    ));
+    downlight(b, p, Vec3::new(min.x + 1.6, h, max.y - 1.6), 3200.0, shadows);
+    downlight(b, p, Vec3::new(min.x + 3.6, h, min.y + 1.4), 2600.0, shadows);
+}
+
+// ---------------------------------------------------------------------------
+// Cocina
+// ---------------------------------------------------------------------------
+
+fn build_kitchen(
+    b: &mut Builder,
+    p: &Palette,
+    materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+    shadows: bool,
+) {
+    let (min, max, h) = (KITCHEN_MIN, KITCHEN_MAX, ROOMS_HEIGHT);
+    shell(b, p, min, max, h, &p.pool_tile);
+    let glossy = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.92, 0.92, 0.9),
+        perceptual_roughness: 0.15,
+        reflectance: 0.6,
+        ..default()
+    });
+
+    // La isla con la mesa puesta para tres.
+    let island = Vec3::new((min.x + max.x) * 0.5 - 0.3, 0.0, -10.9);
+    b.model("isla_cocina", island, 0.0, 1.0);
+    let table = b.collider(island + Vec3::new(-1.52, 0.0, -0.47), island + Vec3::new(1.52, 1.04, 0.47));
+    b.commands.entity(table).insert(Interactable {
+        kind: InteractKind::Note(Beat::KitchenTable),
+        prompt: "Mirar",
+    });
+
+    // Muebles bajos y altos, blancos y sin tiradores, en la pared este.
+    b.solid(Vec3::new(max.x - 0.62, 0.0, min.y + 0.6), Vec3::new(max.x, 0.9, max.y - 1.4), &glossy);
+    b.solid(Vec3::new(max.x - 0.36, 1.55, min.y + 0.6), Vec3::new(max.x, 2.35, max.y - 1.4), &glossy);
+    // Fluorescente bajo los muebles altos: luz fría y plana.
+    b.prop(
+        Vec3::new(max.x - 0.38, 1.53, (min.y + max.y) * 0.5 - 0.4),
+        Vec3::new(0.05, 0.02, 4.8),
+        &p.lamp_cold,
+    );
+    b.commands.spawn((
+        SpotLight {
+            color: Color::srgb(0.85, 0.95, 1.0),
+            intensity: 2500.0,
+            range: 5.0,
+            radius: 0.05,
+            inner_angle: 0.6,
+            outer_angle: 1.2,
+            shadow_maps_enabled: shadows,
+            ..default()
+        },
+        Transform::from_xyz(max.x - 0.4, 1.5, (min.y + max.y) * 0.5 - 0.4).looking_to(Vec3::new(-0.3, -1.0, 0.0), Vec3::Z),
+        Flicker::new(2500.0, 0.12),
+    ));
+
+    // La nevera, entreabierta, con su luz fría derramándose.
+    let fridge = Vec3::new(max.x - 0.4, 0.0, max.y - 0.65);
+    let body = b.solid(fridge + Vec3::new(-0.38, 0.0, -0.4), fridge + Vec3::new(0.38, 1.85, 0.4), &glossy);
+    b.commands.entity(body).insert(Interactable {
+        kind: InteractKind::Note(Beat::Fridge),
+        prompt: "Mirar",
+    });
+    let door = b.prop(Vec3::ZERO, Vec3::new(0.04, 1.8, 0.78), &glossy);
+    b.commands.entity(door).insert(
+        Transform::from_translation(fridge + Vec3::new(-0.55, 0.92, 0.2)).with_rotation(Quat::from_rotation_y(0.45)),
+    );
+    b.commands.spawn((
+        PointLight {
+            color: Color::srgb(0.75, 0.9, 1.0),
+            intensity: 420.0,
+            range: 5.0,
+            radius: 0.2,
+            ..default()
+        },
+        Transform::from_translation(fridge + Vec3::new(-0.6, 1.0, 0.0)),
+        Flicker::new(420.0, 0.0),
+    ));
+
+    downlight(b, p, Vec3::new((min.x + max.x) * 0.5 - 0.3, h, -10.9), 2400.0, shadows);
+
+    // Calendario de 1999 con todos los días tachados.
+    let calendar = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(calendar_1999())),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+    b.mesh(
+        Rectangle::new(0.36, 0.52),
+        &calendar,
+        Transform::from_xyz(min.x + 2.0, 1.6, min.y + 0.01),
+    );
+}
+
+/// Suelo, techo y paredes de una habitación rectangular (sin la pared que comparte con el salón).
+fn shell(b: &mut Builder, p: &Palette, min: Vec2, max: Vec2, h: f32, floor: &Handle<StandardMaterial>) {
+    b.solid(Vec3::new(min.x, -0.1, min.y), Vec3::new(max.x, 0.0, max.y), floor);
+    b.solid(Vec3::new(min.x, h, min.y), Vec3::new(max.x, h + 0.1, max.y), &p.ceiling);
+    b.solid(Vec3::new(min.x - WALL, 0.0, min.y - WALL), Vec3::new(max.x + WALL, h, min.y), &p.wall);
+    b.solid(Vec3::new(min.x - WALL, 0.0, max.y), Vec3::new(max.x + WALL, h, max.y + WALL), &p.wall);
+    // La pared que da al salón ya existe (es la del salón): solo se cierra el lado opuesto.
+    if min.x < ROOM_MIN.x {
+        b.solid(Vec3::new(min.x - WALL, 0.0, min.y), Vec3::new(min.x, h, max.y), &p.wall);
+    } else {
+        b.solid(Vec3::new(max.x, 0.0, min.y), Vec3::new(max.x + WALL, h, max.y), &p.wall);
+    }
+}
+
+/// Pared a lo largo de Z con un hueco de paso (de suelo a 2,3 m).
+fn wall_with_gap_z(b: &mut Builder, p: &Palette, x0: f32, x1: f32, z0: f32, z1: f32, gap: (f32, f32), h: f32) {
+    b.solid(Vec3::new(x0, 0.0, z0), Vec3::new(x1, h, gap.0), &p.wall);
+    b.solid(Vec3::new(x0, 0.0, gap.1), Vec3::new(x1, h, z1), &p.wall);
+    b.solid(Vec3::new(x0, 2.3, gap.0), Vec3::new(x1, h, gap.1), &p.wall);
+}
+
+/// Dibujo infantil: un hombre muy alto con traje beige y una sonrisa, y un niño pequeño.
+fn child_drawing() -> Image {
+    const W: usize = 84;
+    const H: usize = 110;
+    let mut data = vec![0u8; W * H * 4];
+    for y in 0..H {
+        for x in 0..W {
+            let (fx, fy) = (x as f32, y as f32);
+            // Papel blanco algo amarillento, con un poco de grano.
+            let grain = (((x * 7 + y * 13) % 17) as f32 / 17.0) * 10.0;
+            let mut c = [(236.0 - grain) as u8, (232.0 - grain) as u8, (218.0 - grain) as u8];
+            let mut ink = |col: [u8; 3]| c = col;
+            // El hombre alto (centro): cabeza, pelo, traje beige, piernas finas, brazos largos.
+            if (fx - 38.0).powi(2) + (fy - 20.0).powi(2) < 49.0 {
+                ink([226, 190, 160]);
+            }
+            if (fx - 38.0).powi(2) + (fy - 16.0).powi(2) < 52.0 && fy < 17.0 {
+                ink([60, 45, 35]);
+            }
+            if (fy - 23.0).abs() < 0.8 && (fx - 38.0).abs() < 3.5 {
+                ink([150, 40, 40]); // la sonrisa
+            }
+            if fy > 27.0 && fy < 66.0 && (fx - 38.0).abs() < 8.0 - (fy - 27.0) * 0.03 {
+                ink([196, 168, 120]);
+            }
+            if fy >= 66.0 && fy < 98.0 && ((fx - 34.5).abs() < 1.6 || (fx - 41.5).abs() < 1.6) {
+                ink([120, 100, 75]);
+            }
+            if fy > 29.0 && fy < 68.0 && ((fx - 27.0 + (fy - 29.0) * 0.08).abs() < 1.5 || (fx - 49.0 - (fy - 29.0) * 0.08).abs() < 1.5) {
+                ink([196, 168, 120]);
+            }
+            // El niño (derecha), pequeño, con pijama azul.
+            if (fx - 66.0).powi(2) + (fy - 74.0).powi(2) < 16.0 {
+                ink([226, 190, 160]);
+            }
+            if fy > 78.0 && fy < 94.0 && (fx - 66.0).abs() < 4.0 {
+                ink([90, 130, 190]);
+            }
+            // Suelo de cera.
+            if fy > 98.0 && fy < 101.0 {
+                ink([110, 150, 90]);
+            }
+            let i = (y * W + x) * 4;
+            data[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: W as u32,
+            height: H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
+/// Calendario de 1999: cabecera roja y una cuadrícula de días, todos tachados con la misma línea.
+fn calendar_1999() -> Image {
+    const W: usize = 72;
+    const H: usize = 104;
+    let mut data = vec![0u8; W * H * 4];
+    for y in 0..H {
+        for x in 0..W {
+            let mut c = [238u8, 236, 230];
+            if y < 26 {
+                c = [170, 50, 45];
+                // "1999" en bloques claros.
+                let digit_x = [10usize, 24, 38, 52];
+                for (k, &dx) in digit_x.iter().enumerate() {
+                    let lx = x as i32 - dx as i32;
+                    let ly = y as i32 - 7;
+                    let on = (0..10).contains(&lx) && (0..12).contains(&ly) && {
+                        // un "9" para los tres últimos, un "1" para el primero
+                        if k == 0 { (4..6).contains(&lx) } else { ly < 2 || (lx >= 8) || (ly < 6 && lx < 2) || (5..7).contains(&ly) }
+                    };
+                    if on {
+                        c = [245, 240, 230];
+                    }
+                }
+            } else {
+                let gx = (x as i32 - 4).rem_euclid(9);
+                let gy = (y as i32 - 30).rem_euclid(12);
+                if gx == 0 || gy == 0 {
+                    c = [190, 186, 178];
+                }
+                // Cada casilla tachada con una diagonal idéntica.
+                if y > 30 && x > 4 && x < 67 && (gx as i32 - (gy as i32 * 8 / 12)).abs() <= 0 {
+                    c = [40, 40, 45];
+                }
+            }
+            let i = (y * W + x) * 4;
+            data[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: W as u32,
+            height: H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
 }
 
 // ---------------------------------------------------------------------------

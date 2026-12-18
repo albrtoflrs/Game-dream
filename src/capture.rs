@@ -59,6 +59,14 @@ struct Shot {
 }
 
 fn shots() -> Vec<Shot> {
+    let only = std::env::var("GD_CAPTURA_SOLO").ok();
+    all_shots()
+        .into_iter()
+        .filter(|s| only.as_deref().is_none_or(|o| o.split(',').any(|p| s.name.starts_with(p))))
+        .collect()
+}
+
+fn all_shots() -> Vec<Shot> {
     let base = Shot {
         name: "",
         feet: PLAYER_SPAWN,
@@ -137,6 +145,38 @@ fn shots() -> Vec<Shot> {
             look_at: Vec3::new(0.0, 1.75, 8.0),
             face_camera: true,
             zoom: Some(0.75),
+            ..base
+        },
+        Shot {
+            name: "08-dormitorio",
+            feet: Vec3::new(-5.2, 0.0, -8.6),
+            look_at: Vec3::new(-10.5, 0.9, -3.6),
+            loops: 2,
+            true_door_open: true,
+            ..base
+        },
+        Shot {
+            name: "09-cocina",
+            feet: Vec3::new(13.4, 0.0, -13.6),
+            look_at: Vec3::new(18.5, 1.0, -8.0),
+            loops: 2,
+            true_door_open: true,
+            ..base
+        },
+        Shot {
+            name: "10-escalera",
+            feet: Vec3::new(5.5, 0.0, -10.5),
+            look_at: Vec3::new(0.0, 2.0, -15.5),
+            loops: 2,
+            true_door_open: true,
+            ..base
+        },
+        Shot {
+            name: "11-casa-fuera",
+            feet: Vec3::new(4.0, 0.0, -15.6),
+            look_at: Vec3::new(4.0, 2.0, -50.0),
+            loops: 2,
+            true_door_open: true,
             ..base
         },
         Shot {

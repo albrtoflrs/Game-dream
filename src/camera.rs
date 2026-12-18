@@ -107,7 +107,7 @@ fn spawn_camera(mut commands: Commands, quality: Res<Quality>) {
         },
         DistanceFog {
             color: Color::srgb(0.006, 0.008, 0.014),
-            falloff: FogFalloff::Exponential { density: 0.055 },
+            falloff: FogFalloff::Exponential { density: 0.042 },
             ..default()
         },
         ChromaticAberration {

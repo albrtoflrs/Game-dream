@@ -38,6 +38,12 @@ pub enum Beat {
     SevenLocks,
     ScaleModel,
     KeyFound,
+    EnterBedroom,
+    EnterKitchen,
+    Drawings,
+    KitchenTable,
+    Fridge,
+    Stairs,
 }
 
 #[derive(Message, Debug, Clone, Copy)]
@@ -266,6 +272,36 @@ fn handle_beats(mut events: MessageReader<StoryEvent>, mut n: ResMut<Narrative>)
             Beat::KeyFound => {
                 n.say(0.0, line("C1_ADRIAN_0092", "ADRIÁN", "Una llave. En la etiqueta, a mano: «SALÓN».", 3.8));
                 n.hint("Las llaves con etiqueta abren lo que la casa guarda.");
+            }
+            Beat::EnterBedroom => {
+                if n.first(beat) {
+                    n.say(0.3, line("C1_ADRIAN_0100", "ADRIÁN", "Su habitación. Los juguetes, ordenados por tamaño. Ninguno está jugado.", 4.5));
+                }
+            }
+            Beat::EnterKitchen => {
+                if n.first(beat) {
+                    n.say(0.3, line("C1_ADRIAN_0101", "ADRIÁN", "La mesa está puesta. Para tres. Siempre para tres.", 4.0));
+                }
+            }
+            Beat::Drawings => {
+                if n.cooled(beat, 5.0) {
+                    n.say(0.0, line("C1_ADRIAN_0102", "ADRIÁN", "Todos los dibujos son el mismo hombre. Alto. Con traje beige. Sonriendo.", 4.5));
+                }
+            }
+            Beat::KitchenTable => {
+                if n.cooled(beat, 5.0) {
+                    n.say(0.0, line("C1_ADRIAN_0103", "ADRIÁN", "Los cubiertos, a la misma distancia del plato. Medida con regla.", 4.0));
+                }
+            }
+            Beat::Fridge => {
+                if n.cooled(beat, 5.0) {
+                    n.say(0.0, line("C1_ADRIAN_0104", "ADRIÁN", "Vacía. Completamente vacía. Y aun así la luz sigue encendida.", 4.0));
+                }
+            }
+            Beat::Stairs => {
+                if n.cooled(beat, 5.0) {
+                    n.say(0.0, line("C1_ADRIAN_0105", "ADRIÁN", "Sube hasta el techo. Y ahí termina. Como si a alguien se le hubiera olvidado el resto.", 4.8));
+                }
             }
             Beat::Collapse => {}
             Beat::WakeUp => {
