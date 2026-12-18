@@ -37,7 +37,7 @@ salida, sin saber nunca del todo qué es real, qué es del paciente… y qué es
 
 | # | Título provisional | Lugar de la mente | Tema emocional | Revelación al cerrar |
 |---|--------------------|-------------------|----------------|----------------------|
-| 1 | **La casa que respira** | La casa de la infancia de Elías, viva y deformada | Miedo, primeras reglas de la mente | La salida existe, pero alguien la ha cerrado desde dentro |
+| 1 | **La casa que respira** | La casa minimalista de los 90 donde creció Elías, diseñada por su padre arquitecto: impecable y con anomalías | Miedo, primeras reglas de la mente | La salida existe, pero alguien la ha cerrado desde dentro |
 | 2 | **El hospital de las mil puertas** | Recuerdos de los internamientos | Pérdida de control, desconfianza | Elías no confía en los "doctores", y Adrián lo es |
 | 3 | **La ciudad sin rostros** | Una ciudad paranoica donde todos vigilan | Paranoia, vigilancia | El Inquilino conoce el pasado de Adrián |
 | 4 | **El bosque de las voces** | Las alucinaciones auditivas convertidas en criaturas | Soledad, sonido como amenaza | Una de las Voces es la del paciente anterior de Adrián |
@@ -87,13 +87,11 @@ revisitar zonas, hacer misiones secundarias y buscar secretos.
 
 ---
 
-## 4. Ambiente visual (propuesta)
+## 4. Ambiente visual
 
-- Oscuro pero dinámico: niebla volumétrica, luces que respiran, geometría que se mueve y colores
-  que cambian según la lucidez.
-- Cada capítulo con una paleta propia (ámbar enfermizo en la casa, verde clínico en el hospital,
-  neón frío en la ciudad, azul y negro en el bosque, rojo teatral en el teatro…).
-- Efectos de postprocesado: aberración cromática, grano, distorsión y glitches mentales.
+**Actualizado:** ver `04-direccion-de-arte.md`. En resumen: espacios liminales, limpios y oscuros de
+finales de los 90 y principios de los 2000; un desorden mental (geometría imposible, bucles, cambios
+sutiles), no físico; y un estilo que se degrada capítulo a capítulo con la salud mental de Elías.
 
 ---
 

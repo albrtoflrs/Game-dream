@@ -11,6 +11,15 @@ Cada decisión tomada queda aquí con su fecha. Si algo cambia, se tacha y se a�
 | 2026-12-18 | Recursos | **Los proporciona el usuario** siguiendo `02-guia-de-recursos.md` | Imágenes, hojas de personaje, referencias, modelos y audio |
 | 2026-12-18 | Voces | **Las graba el usuario** (ver guía, sección 7) | Efectos de voz aplicados en el motor |
 | 2026-12-18 | Estilo | Realista estilizado (por defecto, pendiente de confirmar) | |
+| 2026-12-18 | Escenarios | **Liminales, limpios y oscuros**; el desorden es **mental**, no físico | Ver `04-direccion-de-arte.md` |
+| 2026-12-18 | Desorden mental | **Geometría imposible, repetición y bucles, cambios sutiles** | Descartado: escala y lugar incorrectos (se puede usar de forma puntual) |
+| 2026-12-18 | Iluminación | **Oscuro pero limpio** | Pocas luces precisas y una luz cálida como ancla |
+| 2026-12-18 | Época | **Finales de los 90 y principios de los 2000** | |
+| 2026-12-18 | Capítulo 1 | ~~Casona antigua latinoamericana~~ → **casa moderna minimalista de finales de los 90** | El padre es el arquitecto que la diseñó |
+| 2026-12-18 | Criaturas | **Limpias e inquietantes** (maniquíes, caras sin rasgos, sonrisas perfectas) | Sin sangre ni suciedad al principio |
+| 2026-12-18 | Evolución visual | **El estilo se degrada con la salud mental de Elías**, como el avance de una enfermedad | Tabla por capítulos en `04-direccion-de-arte.md` |
+| 2026-12-18 | Personajes | **Personas inquietantes, fuera de lo normal, con rasgos obsesivo-compulsivos** | Rediseñados Adrián y el Inquilino (ya no tiene cerradura en la cara) |
+| 2026-12-18 | Armas (provisional) | ~~Atizador~~ → **palo de golf**, revólver del padre y poderes con el reloj | Pendiente del diseño del combate |
 
 ## Preguntas abiertas que surgen del combate completo
 
